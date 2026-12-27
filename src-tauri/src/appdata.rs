@@ -205,11 +205,7 @@ impl Settings {
 					self.extract_destination = ExtractDestination::default();
 				}
 			}
-			ExtractDestination::Addons => {
-				if app_data!().gmod_dir().is_none() {
-					self.extract_destination = ExtractDestination::default();
-				}
-			}
+			// Addons is kept even if Garry's Mod isn't found, as it may only be once Steam is
 			_ => {}
 		}
 
@@ -231,6 +227,9 @@ pub struct AppData {
 	user_data_dir: PathBuf,
 	#[serde(serialize_with = "serde_downloads_dir")]
 	downloads_dir: Option<PathBuf>,
+
+	#[serde(skip)]
+	located_gmod_dir: Mutex<Option<PathBuf>>,
 }
 impl AppData {
 	pub fn init() -> Self {
@@ -245,6 +244,8 @@ impl AppData {
 			user_data_dir: PathBuf::new(),
 			gmod_dir: None,
 			downloads_dir: None,
+
+			located_gmod_dir: Mutex::new(None),
 		}
 	}
 
@@ -253,48 +254,32 @@ impl AppData {
 	}
 
 	pub fn gmod_dir(&self) -> Option<PathBuf> {
-		println!("Locating Garry's Mod...");
-
 		if let Some(ref gmod) = self.settings.read().gmod {
 			if gmod.is_dir() {
-				println!("Using user-defined path");
 				return Some(gmod.to_owned());
 			}
 		}
 
-		if !steam!().connected() {
-			println!("Steam is not connected, parsing Steam library folders...");
-			match steamlocate::SteamDir::locate().and_then(|mut steam_dir| steam_dir.app(&GMOD_APP_ID.0).map(|steam_app| steam_app.path.to_owned())) {
-				Some(path) => {
-					println!("Located!");
-					return Some(path);
-				}
-				None => {
-					println!("Failed to parse Steam library folders. Waiting for Steam...");
-					for i in 0..3_u8 {
-						sleep!(1);
-						if steam!().connected() {
-							println!("Steam connected!");
-							break;
-						} else if i == 2 {
-							println!("Gave up.");
-							return None;
-						}
-					}
-				}
+		// Locked during the search, so that the other threads wait for its result instead of searching too
+		let mut located = self.located_gmod_dir.lock();
+		if !located.as_ref().is_some_and(|gmod| gmod.is_dir()) {
+			*located = AppData::locate_gmod();
+			println!("Garry's Mod is in {:?}", located);
+		}
+		located.to_owned()
+	}
+
+	/// Garry's Mod can sometimes only be located through Steam. This doesn't wait for it: once it is found,
+	/// `Steam::on_initialized` updates the interface and the installed addons.
+	fn locate_gmod() -> Option<PathBuf> {
+		if steam!().initialized() {
+			let gmod = PathBuf::from(steam!().client().apps().app_install_dir(GMOD_APP_ID));
+			// A sandboxed Steam gives a path that only exists in its sandbox
+			if gmod.is_dir() {
+				return Some(gmod);
 			}
 		}
-
-		println!("Getting Garry's Mod location from Steamworks...");
-		let gmod: PathBuf = steam!().client().apps().app_install_dir(GMOD_APP_ID).into();
-		if gmod.is_dir() {
-			println!("Located!");
-			Some(gmod)
-		} else {
-			// A sandboxed Steam gives a path that only exists in its sandbox
-			println!("Failed, parsing Steam library folders...");
-			steamlocate::SteamDir::locate().and_then(|mut steam_dir| steam_dir.app(&GMOD_APP_ID.0).map(|steam_app| steam_app.path.to_owned()))
-		}
+		steamlocate::SteamDir::locate().and_then(|mut steam_dir| steam_dir.app(&GMOD_APP_ID.0).map(|steam_app| steam_app.path.to_owned()))
 	}
 
 	pub fn temp_dir(&self) -> RwLockCow<'_, PathBuf> {
@@ -406,8 +391,10 @@ pub fn update_settings(mut settings: Settings) -> bool {
 	*app_data!().settings.write() = settings;
 
 	if rediscover_addons {
-		game_addons!().refresh();
-		webview_emit!("InstalledAddonsRefreshed");
+		std::thread::spawn(|| {
+			game_addons!().refresh();
+			webview_emit!("InstalledAddonsRefreshed");
+		});
 	}
 
 	webview_emit!("UpdateAppData", &*crate::APP_DATA);

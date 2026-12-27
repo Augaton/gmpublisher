@@ -1,17 +1,48 @@
-use std::path::PathBuf;
+use std::{
+	panic::{catch_unwind, AssertUnwindSafe},
+	path::PathBuf,
+};
 
-/// These wait for Steam or for the installed addons to be discovered, possibly forever.
-/// Each call runs on its own thread, so that it doesn't hold up the commands behind it.
-const WAITING_COMMANDS: &[&str] = &[
-	"browse_installed_addons",
-	"browse_my_workshop",
-	"browse_subscribed_addons",
-	"get_current_user",
-	"get_installed_addon",
-	"get_steam_user",
-	"search",
-	"workshop_download",
+/// Short commands, which run one after the other in the order in which the interface sends them, as some depend on it.
+/// Each of the others runs on its own thread, because it may read many files or wait for Steam, possibly forever.
+const ORDERED_COMMANDS: &[&str] = &[
+	"cancel_transaction",
+	"error",
+	"fetch_workshop_item",
+	"fetch_workshop_items",
+	"info",
+	"js_error",
+	"preview_gma",
+	"reloaded",
+	"transaction_channel",
+	"update_settings",
+	"warn",
+	"window_resized",
+	"workshop_item_channel",
 ];
+
+/// Returns a function that runs commands outside of the thread that calls it
+fn dispatcher<C, O, R>(is_ordered: O, run: R) -> impl Fn(C) + Send + Sync + 'static
+where
+	C: Send + 'static,
+	O: Fn(&C) -> bool + Send + 'static,
+	R: Fn(C) + Clone + Send + 'static,
+{
+	let (tx, rx) = std::sync::mpsc::channel::<C>();
+
+	std::thread::spawn(move || {
+		while let Ok(command) = rx.recv() {
+			if is_ordered(&command) {
+				run(command);
+			} else {
+				let run = run.clone();
+				std::thread::spawn(move || run(command));
+			}
+		}
+	});
+
+	move |command| tx.send(command).unwrap()
+}
 
 pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
 	let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
@@ -54,33 +85,24 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
 		crate::search::search,
 	];
 
-	// This weirdness is needed because when gmpublisher was written,
-	// commands were sent from another thread. This is no longer the case,
-	// and there are many main-thread-not-allowed debug assertions littered
-	// all over the codebase, so we just set up a channel and invoke the commands
-	// from another thread to work around this.
-	let (tx, rx) = std::sync::mpsc::channel::<tauri::ipc::Invoke<tauri::Wry>>();
-
 	let run = move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
 		let resolver = invoke.resolver.clone();
 		let command = invoke.message.command().to_string();
-		if !handler(invoke) {
-			resolver.reject(format!("command {command} not found"));
+		match catch_unwind(AssertUnwindSafe(|| handler(invoke))) {
+			Ok(true) => {}
+			Ok(false) => resolver.reject(format!("command {command} not found")),
+			// The panic is already in the logs. The interface would wait forever without an answer.
+			Err(_) => resolver.reject("ERR_UNKNOWN"),
 		}
 	};
 
-	std::thread::spawn(move || {
-		while let Ok(invoke) = rx.recv() {
-			if WAITING_COMMANDS.contains(&invoke.message.command()) {
-				std::thread::spawn(move || run(invoke));
-			} else {
-				run(invoke);
-			}
-		}
-	});
-
+	// Tauri runs commands on the main thread, where they would freeze the window
+	let dispatch = dispatcher(
+		|invoke: &tauri::ipc::Invoke<tauri::Wry>| ORDERED_COMMANDS.contains(&invoke.message.command()),
+		run,
+	);
 	move |invoke| {
-		tx.send(invoke).unwrap();
+		dispatch(invoke);
 		true
 	}
 }
@@ -125,4 +147,35 @@ pub fn open_file_location(path: PathBuf) {
 #[tauri::command]
 pub fn file_size(path: PathBuf) -> Option<u64> {
 	path.metadata().ok().map(|metadata| metadata.len())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::{sync::mpsc, time::Duration};
+
+	#[test]
+	fn slow_commands_do_not_hold_up_the_others() {
+		let (tx, rx) = mpsc::channel();
+		let (finish_slow, slow) = mpsc::channel::<()>();
+		let slow = std::sync::Arc::new(parking_lot::Mutex::new(slow));
+
+		let dispatch = dispatcher(
+			|command: &&str| *command != "slow",
+			move |command| {
+				if command == "slow" {
+					slow.lock().recv().unwrap();
+				}
+				tx.send(command).unwrap();
+			},
+		);
+		for command in ["slow", "first", "second", "third"] {
+			dispatch(command);
+		}
+
+		let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+		assert_eq!([next(), next(), next()], ["first", "second", "third"]);
+		finish_slow.send(()).unwrap();
+		assert_eq!(next(), "slow");
+	}
 }
