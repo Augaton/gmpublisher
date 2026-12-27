@@ -3,6 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import Dead from "./Dead.svelte";
 	import Loading from "./Loading.svelte";
+	import { translateError } from "../i18n";
 
 	export let next = null;
 	export let onClick = null;
@@ -23,8 +24,6 @@
 
 		let promise = (getPage ? getPage(currentPage) : next()).then(([fetchedTotal, fetchedAddons]) => {
 
-			loading = false;
-
 			if (getPage) {
 				addons = fetchedAddons;
 				if (!pageSize) pageSize = fetchedAddons.length;
@@ -33,7 +32,8 @@
 			}
 			total = fetchedTotal;
 
-		}, () => loading = false);
+		});
+		promise.catch(() => {}).then(() => loading = false);
 
 		if (!firstPage || getPage) firstPage = promise;
 	}
@@ -72,7 +72,7 @@
 				<Loading size="2rem"/>
 			{:catch reason}
 				<Dead size="2rem"/>
-				<div id="error">{JSON.stringify(reason)}</div>
+				<div id="error">{typeof reason === "string" ? translateError(reason) : reason}</div>
 			{/await}
 		</div>
 	{:else}
@@ -91,7 +91,7 @@
 			{/if}
 		{:catch reason}
 			<Dead size="2rem"/>
-			<div id="error">{JSON.stringify(reason)}</div>
+			<div id="error">{typeof reason === "string" ? translateError(reason) : reason}</div>
 		{/await}
 	{/if}
 

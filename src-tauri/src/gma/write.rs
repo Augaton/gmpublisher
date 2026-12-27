@@ -6,7 +6,6 @@ use std::{
 	fs::{self, File},
 	io::{BufWriter, Seek, Write},
 	path::Path,
-	sync::{atomic::AtomicBool, Arc},
 	time::SystemTime,
 };
 
@@ -76,9 +75,7 @@ impl GMAFile {
 
 		// file list
 		let mut file_list: BTreeMap<String, (usize, u64, Box<[u8]>)> = BTreeMap::new();
-		let (error, rx, total) = {
-			let error = Arc::new(AtomicBool::new(false));
-
+		let (rx, total) = {
 			let (tx, rx) = crossbeam::channel::unbounded();
 
 			let root_path_strip_len = src_path.to_string_lossy().len();
@@ -105,24 +102,27 @@ impl GMAFile {
 					None
 				})
 			}) {
-				if error.load(std::sync::atomic::Ordering::Acquire) {
+				if transaction.aborted() {
 					break;
 				}
 
-				file_list.insert(relative_path.clone(), (0, 0, Vec::new().into_boxed_slice()));
+				// Paths are lowercased, so two files on a case-sensitive file system can share the same entry
+				let entry = (0, 0, Vec::new().into_boxed_slice());
+				if file_list.insert(relative_path.clone(), entry).is_some() {
+					transaction.error(format!("ERR_DUPLICATE_ENTRIES:{}", relative_path), turbonone!());
+					break;
+				}
 
 				let tx = tx.clone();
 				let transaction = transaction.clone();
-				let error = error.clone();
 				THREAD_POOL.spawn(move || {
+					if transaction.aborted() {
+						return;
+					}
+
 					let contents = match fs::read(&path) {
 						Ok(contents) => contents,
-						Err(_) => {
-							return {
-								error.store(true, std::sync::atomic::Ordering::Release);
-								transaction.error("ERR_PATH_IO_ERROR", path);
-							}
-						}
+						Err(_) => return transaction.error("ERR_PATH_IO_ERROR", path),
 					};
 
 					let mut crc32 = crc32fast::Hasher::new();
@@ -130,13 +130,14 @@ impl GMAFile {
 					crc32.update(&contents);
 					let crc32 = crc32.finalize();
 
-					tx.send((relative_path.into_boxed_str(), contents.into_boxed_slice(), crc32)).unwrap();
+					// The receiver is gone if writing the GMA failed
+					tx.send((relative_path.into_boxed_str(), contents.into_boxed_slice(), crc32)).ok();
 				});
 
 				total += 1.;
 			}
 
-			(error, rx, total)
+			(rx, total)
 		};
 
 		let mut cursor = f.stream_position()?;
@@ -165,6 +166,11 @@ impl GMAFile {
 			transaction.progress(i_f / total);
 		}
 
+		// Either cancelled by the user, or an entry failed and the error has already been sent
+		if transaction.aborted() {
+			return Err(GMAError::Cancelled);
+		}
+
 		f.seek(std::io::SeekFrom::Start(cursor))?;
 		f.write_u32::<LittleEndian>(0)?;
 
@@ -181,10 +187,71 @@ impl GMAFile {
 
 		f.write_u32::<LittleEndian>(crc32)?;
 
-		if Arc::try_unwrap(error).unwrap().into_inner() {
-			return Err(GMAError::IOError);
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::gma::GMAFilePointers;
+
+	fn pack(name: &str, ignore: &[&str], files: &[&str], transaction: Transaction) -> Result<Vec<String>, GMAError> {
+		let root = std::env::temp_dir().join(format!("gmpublisher_test_{}_{}", std::process::id(), name));
+		let src = root.join("src");
+		for file in files {
+			let path = src.join(file);
+			fs::create_dir_all(path.parent().unwrap()).unwrap();
+			fs::write(path, file).unwrap();
 		}
 
-		Ok(())
+		let gma = GMAFile {
+			path: root.join("out.gma"),
+			size: 0,
+			id: None,
+			metadata: Some(GMAMetadata::Standard {
+				title: "Test".to_string(),
+				addon_type: "tool".to_string(),
+				tags: vec![],
+				ignore: ignore.iter().map(|glob| glob.to_string()).collect(),
+			}),
+			entries: None,
+			pointers: GMAFilePointers::default(),
+			version: 3,
+			extracted_name: String::new(),
+			modified: None,
+			membuffer: None,
+		};
+
+		let result = gma.create(&src, transaction).and_then(|_| {
+			let mut gma = GMAFile::open(&gma.path)?;
+			gma.entries()?;
+			let mut entries: Vec<String> = gma.entries.unwrap().into_keys().collect();
+			entries.sort();
+			Ok(entries)
+		});
+		fs::remove_dir_all(root).unwrap();
+		result
+	}
+
+	#[test]
+	fn ignored_files_are_not_packed_whatever_their_case() {
+		let entries = pack("ignore", &["lua/Dev/*"], &["lua/Dev/secret.lua", "lua/ok.lua"], transaction!());
+		assert_eq!(entries.unwrap(), ["lua/ok.lua"]);
+	}
+
+	#[test]
+	#[cfg(target_os = "linux")] // needs a case-sensitive file system
+	fn case_collision_is_an_error() {
+		let transaction = transaction!();
+		assert!(pack("collision", &[], &["lua/Foo.lua", "lua/foo.lua"], transaction.clone()).is_err());
+		assert!(transaction.aborted());
+	}
+
+	#[test]
+	fn cancelled_transaction_stops_packing() {
+		let transaction = transaction!();
+		transaction.cancel();
+		assert!(matches!(pack("cancel", &[], &["lua/ok.lua"], transaction), Err(GMAError::Cancelled)));
 	}
 }

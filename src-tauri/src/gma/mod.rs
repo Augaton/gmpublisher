@@ -264,13 +264,8 @@ impl GMAFile {
 		}
 
 		if self.id.is_none() {
-			if let Some(file_name) = self.path.file_name() {
-				let _file_name = file_name.to_string_lossy().to_lowercase();
-				let file_name = &_file_name[..(_file_name.len() - 4)];
-				let found_id = GameAddons::get_ws_id(file_name);
-				if found_id.is_some() {
-					self.id = found_id;
-				}
+			if let Some(file_name) = self.path.file_stem() {
+				self.id = GameAddons::get_ws_id(file_name.to_string_lossy());
 			}
 		}
 

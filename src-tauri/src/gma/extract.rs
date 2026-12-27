@@ -260,17 +260,43 @@ impl ExtractGMAImmut for GMAFile {
 
 			let entries = self.entries.as_ref().unwrap();
 			let entries_len_f = entries.len() as f64;
-			let entries_len_i = entries.len();
 
 			self.read()?; // Don't waste time with the threads if the file fails to open
 
 			let i = AtomicUsize::new(0);
+			let failed = AtomicBool::new(false);
 
-			let finished = |mut dest_path: PathBuf| {
-				if i.fetch_add(1, Ordering::AcqRel) > entries_len_i || transaction.aborted() {
-					return;
+			entries.par_iter().try_for_each(|(entry_path, entry)| -> Result<(), GMAError> {
+				let mut handle = self.read()?;
+
+				if ignore_whitelist || whitelist::check(entry_path) {
+					if transaction.aborted() {
+						return Err(GMAError::Cancelled);
+					}
+
+					let final_path = dest_path.join(entry_path);
+					if !final_path.starts_with(&dest_path) {
+						transaction.error("Illegal path", entry_path.clone());
+					} else if let Err(err) = GMAFile::stream_entry_bytes(&mut handle, entries_start, &final_path, entry) {
+						// Extract as many entries as possible, the error is returned once they are all done
+						eprintln!("Failed to extract {}: {}", entry_path, err);
+						failed.store(true, Ordering::Release);
+					}
+
+					let i = i.fetch_add(1, Ordering::AcqRel) + 1;
+					transaction.progress((i as f64) / entries_len_f);
+				} else {
+					transaction.error("ERR_WHITELIST", entry_path.clone()); // TODO
 				}
 
+				Ok(())
+			})?;
+
+			if failed.into_inner() {
+				return Err(GMAError::IOError);
+			}
+
+			if !transaction.aborted() {
 				transaction.finished(dest_path.to_owned());
 
 				if open_after_extract {
@@ -280,49 +306,13 @@ impl ExtractGMAImmut for GMAFile {
 				let metadata = self.metadata.as_ref().unwrap();
 				if let GMAMetadata::Standard { .. } = metadata {
 					if let Ok(json) = serde_json::ser::to_string_pretty(metadata) {
-						dest_path.push("addon.json");
-						if let Some(parent) = dest_path.parent() {
-							ignore! { fs::create_dir_all(parent) };
-						}
-						ignore! { fs::write(dest_path, json.as_bytes()) };
+						ignore! { fs::create_dir_all(&dest_path) };
+						ignore! { fs::write(dest_path.join("addon.json"), json.as_bytes()) };
 					}
 				}
-			};
+			}
 
-			entries
-				.par_iter()
-				.try_for_each(|(entry_path, entry)| -> Result<(), GMAError> {
-					let mut handle = self.read()?;
-
-					if ignore_whitelist || whitelist::check(entry_path) {
-						if transaction.aborted() {
-							return Err(GMAError::Cancelled);
-						}
-
-						let final_path = dest_path.join(entry_path);
-						if !final_path.starts_with(&dest_path) {
-							transaction.error("Illegal path", entry_path.clone());
-						} else {
-							// FIXME count errors, check if errors == number of entries, return an error instead of finished
-							ignore! { GMAFile::stream_entry_bytes(&mut handle, entries_start, &final_path, entry) };
-						}
-
-						let i = i.fetch_add(1, Ordering::AcqRel) + 1;
-						transaction.progress((i as f64) / entries_len_f);
-
-						if i == entries_len_i {
-							(finished)(dest_path.to_owned());
-						}
-					} else {
-						transaction.error("ERR_WHITELIST", entry_path.clone()); // TODO
-					}
-
-					Ok(())
-				})
-				.map(|_| {
-					(finished)(dest_path.to_owned());
-					dest_path
-				})
+			Ok(dest_path)
 		});
 
 		if !transaction.aborted() {
@@ -421,4 +411,49 @@ pub fn extract_gma(gma_path: PathBuf, dest: ExtractDestination) -> Option<u32> {
 	});
 
 	Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A GMA with two entries, `lua/a.lua` ("hello") and `lua/b.lua` ("world")
+	fn gma_bytes() -> Vec<u8> {
+		let mut bytes = b"GMAD\x03".to_vec();
+		bytes.extend([0; 17]); // steamid, timestamp, required content
+		bytes.extend(b"Test\0{\"type\":\"tool\",\"tags\":[]}\0Author\0\x01\0\0\0");
+		for (i, path) in ["lua/a.lua", "lua/b.lua"].iter().enumerate() {
+			bytes.extend((i as u32 + 1).to_le_bytes());
+			bytes.extend(path.as_bytes());
+			bytes.push(0);
+			bytes.extend(5i64.to_le_bytes());
+			bytes.extend(0u32.to_le_bytes());
+		}
+		bytes.extend(0u32.to_le_bytes());
+		bytes.extend(b"helloworld");
+		bytes
+	}
+
+	#[test]
+	fn truncated_entry_is_an_error_but_others_are_extracted() {
+		let root = std::env::temp_dir().join(format!("gmpublisher_test_extract_{}", std::process::id()));
+		let extract = |name: &str, bytes: &[u8]| {
+			fs::create_dir_all(&root).unwrap();
+			let path = root.join(name).with_extension("gma");
+			fs::write(&path, bytes).unwrap();
+			let dest = ExtractDestination::Directory(root.join(name));
+			ExtractGMAMut::extract(&mut GMAFile::open(path).unwrap(), dest, &transaction!(), false, true)
+		};
+
+		let bytes = gma_bytes();
+		let complete = extract("complete", &bytes);
+		let truncated = extract("truncated", &bytes[..bytes.len() - 3]);
+		let read = |path: &str| fs::read(root.join(path)).unwrap();
+		let extracted = (read("complete/lua/a.lua"), read("complete/lua/b.lua"), read("truncated/lua/a.lua"));
+		fs::remove_dir_all(&root).unwrap();
+
+		assert!(complete.is_ok());
+		assert!(matches!(truncated, Err(GMAError::IOError)));
+		assert_eq!(extracted, (b"hello".to_vec(), b"world".to_vec(), b"hello".to_vec()));
+	}
 }

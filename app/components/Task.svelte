@@ -20,6 +20,7 @@
 	let error = null;
 	let finished = false;
 	let cancelled = false;
+	let cancellable = transaction?.cancellable;
 
 	let taskElem;
 
@@ -74,6 +75,8 @@
 			finish();
 		} else {
 			transaction?.listen(event => {
+				cancellable = transaction.cancellable;
+
 				if ('progress' in event) {
 					progress = event.progress;
 				} else if (event.finished) {
@@ -122,7 +125,7 @@
 				<span bind:this={statusText}>{statusTextFn({ progress: 0 })}</span>
 			{/if}
 		</div>
-		{#if transaction && !finished && !cancelled && !expired}
+		{#if cancellable && !finished && !cancelled && !expired}
 			<div id="cancel" use:tippyFollow={$_('cancel')} on:click={cancel}><Cross id="cancel" stroke-width="3"/></div>
 		{/if}
 	</div>

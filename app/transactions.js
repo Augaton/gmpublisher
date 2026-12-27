@@ -58,6 +58,7 @@ class Transaction {
 		this.progress = 0;
 		this.finished = false;
 		this.cancelled = false;
+		this.cancellable = true;
 		this.unconsumedEvents = [];
 
 		transactions[id] = this;
@@ -67,7 +68,8 @@ class Transaction {
 
 		if (id in orphanedTransactions) {
 			delete orphanedTransactions[id];
-			checkOrphanQueue(this, id);
+			// Let the caller attach its listeners first, or it would miss a task that failed immediately
+			queueMicrotask(() => checkOrphanQueue(this, id));
 		}
 	}
 
@@ -99,7 +101,7 @@ class Transaction {
 	}
 
 	cancel(fromBackend) {
-		if (this.cancelled || this.finished) return;
+		if (this.cancelled || this.finished || !this.cancellable) return;
 
 		this.cancelled = true;
 		this.emit({ cancelled: true });
@@ -141,6 +143,7 @@ class Transaction {
 
 	setStatus(msg) {
 		this.status = msg;
+		if (msg === 'PUBLISH_STARTING') this.cancellable = false; // Steam can't take an upload back
 		this.emit({ msg });
 
 		return this;

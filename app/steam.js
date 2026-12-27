@@ -54,7 +54,9 @@ class Steam {
 
 	getMyWorkshop(page) {
 		if (this.MyWorkshop[page] == null) {
-			this.MyWorkshop[page] = new DeferredPromise(invoke("browse_my_workshop", { page }));
+			const pages = this.MyWorkshop;
+			pages[page] = new DeferredPromise(invoke("browse_my_workshop", { page }));
+			pages[page].catch(() => delete pages[page]); // try again next time
 		}
 		return this.MyWorkshop[page];
 	}

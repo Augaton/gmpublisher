@@ -1,17 +1,23 @@
 use std::{
 	collections::{HashMap, HashSet},
-	mem::MaybeUninit,
-	sync::{atomic::AtomicBool, Arc},
+	sync::{
+		atomic::AtomicBool,
+		mpsc::{Receiver, RecvTimeoutError},
+	},
+	time::Duration,
 };
 
 use steamworks::{
-	Callback, CallbackHandle, Client, ClientManager, PublishedFileId, SingleClient, SteamId, SteamServerConnectFailure, SteamServersConnected,
-	SteamServersDisconnected,
+	Callback, CallbackHandle, Client, ClientManager, PersonaStateChange, PublishedFileId, SingleClient, SteamError, SteamId, SteamServerConnectFailure,
+	SteamServersConnected, SteamServersDisconnected,
 };
 
 use atomic_refcell::AtomicRefCell;
 
-use self::{downloads::Downloads, users::SteamUser};
+use self::{
+	downloads::Downloads,
+	users::{LoadingUsers, SteamUser, USER_INFO},
+};
 
 use crate::{
 	octopus::{AtomicRefSome, PromiseCache, PromiseHashCache, RelaxedRwLock},
@@ -29,6 +35,20 @@ pub mod workshop;
 pub use downloads::DOWNLOADS;
 
 pub const RESULTS_PER_PAGE: usize = steamworks::RESULTS_PER_PAGE as usize;
+
+/// How long to wait for the answer to a request. Steam may never answer, for example if it is closed in the meantime.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Waits for the answer to a request, which the callback of the request sends from the thread of `Steam::watchdog`.
+/// Must not be called from a callback, since no other callback can run until it returns.
+fn wait_answer<T>(answer: &Receiver<Result<T, SteamError>>, timeout: Duration) -> Result<T, SteamError> {
+	answer.recv_timeout(timeout).unwrap_or_else(|error| {
+		Err(match error {
+			RecvTimeoutError::Timeout => SteamError::Timeout,
+			RecvTimeoutError::Disconnected => SteamError::IOFailure,
+		})
+	})
+}
 
 pub fn serialize_opt_steamid<S>(steamid: &Option<SteamId>, serialize: S) -> Result<S::Ok, S::Error>
 where
@@ -78,6 +98,7 @@ pub struct Steam {
 	interface: AtomicRefCell<Option<Interface>>,
 
 	users: PromiseHashCache<SteamId, SteamUser>,
+	loading_users: LoadingUsers,
 
 	workshop: RelaxedRwLock<(HashSet<PublishedFileId>, Vec<PublishedFileId>)>,
 	workshop_channel: Transaction,
@@ -93,12 +114,17 @@ impl Steam {
 			connected: AtomicBool::new(false),
 			interface: AtomicRefCell::new(None),
 			users: PromiseCache::new(HashMap::new()),
+			loading_users: LoadingUsers::default(),
 
 			workshop: RelaxedRwLock::new((HashSet::new(), Vec::new())),
 			workshop_channel: transaction!(),
 		}
 	}
 
+	/// Dispatches the callbacks. Steam requires that only one thread does it: with several, callbacks get lost or freed twice.
+	///
+	/// A panic in a callback would break every request made afterwards, so callbacks must never panic.
+	/// Steamworks also keeps a single callback per type, so they are all registered once and for all.
 	fn watchdog() {
 		#[cfg(debug_assertions)]
 		std::mem::forget(steam!().register_callback(|c: SteamServerConnectFailure| {
@@ -116,8 +142,15 @@ impl Steam {
 			println!("[Steam] SteamServersDisconnected {:#?}", c);
 		}));
 
+		std::mem::forget(steam!().register_callback(|c: PersonaStateChange| {
+			if c.flags.contains(USER_INFO) {
+				steam!().loading_users.loaded(c.steam_id);
+			}
+		}));
+
 		loop {
-			steam!().run_callbacks();
+			steam!().client().single.run_callbacks();
+			sleep_ms!(50);
 		}
 	}
 
@@ -169,6 +202,11 @@ impl Steam {
 		}
 	}
 
+	/// False until Steam has been found running. `client()` panics before that.
+	pub fn initialized(&self) -> bool {
+		self.interface.try_borrow().is_ok_and(|interface| interface.is_some())
+	}
+
 	pub fn connected(&self) -> bool {
 		self.connected.load(std::sync::atomic::Ordering::Acquire)
 	}
@@ -194,93 +232,12 @@ impl Steam {
 	}
 
 	// Callbacks //
-	pub fn callback_once_with_data<C: 'static, EqF>(&'static self, eq_f: EqF, timeout: u8) -> Option<C>
-	where
-		C: Callback,
-		EqF: Fn(&C) -> bool + 'static + Send,
-	{
-		struct MultithreadedCallbackData<C> {
-			inner: C,
-		}
-		unsafe impl<C> Send for MultithreadedCallbackData<C> {}
-		unsafe impl<C> Sync for MultithreadedCallbackData<C> {}
-
-		let data: Arc<AtomicRefCell<MaybeUninit<MultithreadedCallbackData<C>>>> = Arc::new(AtomicRefCell::new(MaybeUninit::uninit()));
-		let _cb = {
-			let mut data = Some(data.clone());
-			self.register_callback(move |c: C| {
-				if eq_f(&c) {
-					if let Some(mut data) = data.take() {
-						unsafe {
-							*Arc::get_mut(&mut data).unwrap().get_mut().as_mut_ptr() = MultithreadedCallbackData { inner: c };
-						}
-					}
-				}
-			})
-		};
-
-		if timeout == 0 {
-			while Arc::strong_count(&data) > 1 {
-				self.run_callbacks();
-			}
-		} else {
-			let timeout = timeout as u64;
-			let started = std::time::Instant::now();
-			while Arc::strong_count(&data) > 1 {
-				if timeout > 0 && started.elapsed().as_secs() >= timeout {
-					return None;
-				}
-				self.run_callbacks();
-			}
-		}
-
-		Some(unsafe { Arc::try_unwrap(data).unwrap().into_inner().assume_init() }.inner)
-	}
-
-	pub fn callback_once<C, EqF>(&'static self, eq_f: EqF, timeout: u8) -> bool
-	where
-		C: Callback,
-		EqF: Fn(&C) -> bool + 'static + Send,
-	{
-		let received = Arc::new(AtomicBool::new(false));
-		let _cb = {
-			let received = received.clone();
-			self.register_callback(move |c: C| {
-				if eq_f(&c) {
-					received.store(true, std::sync::atomic::Ordering::Release);
-				}
-			})
-		};
-
-		if timeout == 0 {
-			while !received.load(std::sync::atomic::Ordering::Acquire) {
-				self.run_callbacks();
-			}
-		} else {
-			let timeout = timeout as u64;
-			let started = std::time::Instant::now();
-			while !received.load(std::sync::atomic::Ordering::Acquire) {
-				if started.elapsed().as_secs() >= timeout {
-					return false;
-				}
-				self.run_callbacks();
-			}
-		}
-
-		true
-	}
-
 	pub fn register_callback<C, F>(&'static self, f: F) -> CallbackHandle<ClientManager>
 	where
 		C: Callback,
 		F: FnMut(C) + 'static + Send,
 	{
 		self.client().register_callback(f)
-	}
-
-	pub fn run_callbacks(&self) {
-		self.client().single.run_callbacks();
-		sleep_ms!(50);
 	}
 }
 

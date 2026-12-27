@@ -1,14 +1,48 @@
-use lazy_static::lazy_static;
+use std::{
+	collections::HashSet,
+	time::{Duration, Instant},
+};
 
+use parking_lot::{Condvar, Mutex};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use serde::Serialize;
 
-use steamworks::{Friend, SteamId};
+use steamworks::{Friend, PersonaChange, SteamId};
 
 use super::Steam;
 
-lazy_static! {
-	static ref PERSONACHANGE_USER_INFO: steamworks::PersonaChange = steamworks::PersonaChange::NAME | steamworks::PersonaChange::AVATAR;
+pub(super) const USER_INFO: PersonaChange = PersonaChange::from_bits_truncate(PersonaChange::NAME.bits() | PersonaChange::AVATAR.bits());
+
+/// The users whose name and avatar were requested from Steam.
+#[derive(Default)]
+pub(super) struct LoadingUsers {
+	users: Mutex<HashSet<SteamId>>,
+	loaded: Condvar,
+}
+impl LoadingUsers {
+	pub(super) fn loaded(&self, steamid: SteamId) {
+		if self.users.lock().remove(&steamid) {
+			self.loaded.notify_all();
+		}
+	}
+
+	/// `request` returns whether there is something to wait for. Returns false if the user didn't load in time.
+	fn wait<F: FnOnce() -> bool>(&self, steamid: SteamId, timeout: Duration, request: F) -> bool {
+		// Locked during the request, so that the answer can't be missed
+		let mut users = self.users.lock();
+		if !request() {
+			return true;
+		}
+		users.insert(steamid);
+
+		let deadline = Instant::now() + timeout;
+		while users.contains(&steamid) {
+			if self.loaded.wait_until(&mut users, deadline).timed_out() {
+				return !users.remove(&steamid);
+			}
+		}
+		true
+	}
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -38,12 +72,9 @@ impl Steam {
 	pub fn fetch_user(&'static self, steamid: SteamId) -> SteamUser {
 		main_thread_forbidden!();
 
-		if self.client().friends().request_user_information(steamid, false) {
-			self.callback_once(
-				move |p: &steamworks::PersonaStateChange| p.flags & *PERSONACHANGE_USER_INFO == *PERSONACHANGE_USER_INFO && p.steam_id == steamid,
-				10,
-			);
-		}
+		self.loading_users.wait(steamid, Duration::from_secs(10), || {
+			self.client().friends().request_user_information(steamid, false)
+		});
 
 		let user = SteamUser::from(self.client().friends().get_friend(steamid));
 
@@ -99,5 +130,41 @@ impl Steam {
 
 #[tauri::command]
 pub fn get_steam_user(steamid64: String) -> Option<SteamUser> {
-	Some(steam!().fetch_user(SteamId::from_raw(steamid64.parse::<u64>().ok()?)))
+	let steamid = SteamId::from_raw(steamid64.parse::<u64>().ok()?);
+	steam!().client_wait();
+	Some(steam!().fetch_user(steamid))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::sync::Arc;
+
+	#[test]
+	fn users_loading_at_the_same_time_are_all_received() {
+		let loading = Arc::new(LoadingUsers::default());
+		let waiting = [1, 2, 3].map(|id| {
+			let loading = loading.clone();
+			std::thread::spawn(move || loading.wait(SteamId::from_raw(id), Duration::from_secs(10), || true))
+		});
+
+		while loading.users.lock().len() < 3 {
+			std::thread::yield_now();
+		}
+		for id in [2, 1, 3] {
+			loading.loaded(SteamId::from_raw(id));
+		}
+
+		for user in waiting {
+			assert!(user.join().unwrap());
+		}
+	}
+
+	#[test]
+	fn user_that_never_loads_is_given_up() {
+		let loading = LoadingUsers::default();
+		assert!(!loading.wait(SteamId::from_raw(1), Duration::from_millis(20), || true));
+		assert!(loading.users.lock().is_empty());
+		assert!(loading.wait(SteamId::from_raw(1), Duration::ZERO, || false));
+	}
 }

@@ -1,5 +1,19 @@
 use std::path::PathBuf;
 
+/// These wait for Steam or for the installed addons to be discovered, possibly forever.
+/// Each call runs on its own thread, so that it doesn't hold up the commands behind it.
+const WAITING_COMMANDS: &[&str] = &[
+	"browse_installed_addons",
+	"browse_my_workshop",
+	"browse_subscribed_addons",
+	"full_search",
+	"get_current_user",
+	"get_installed_addon",
+	"get_steam_user",
+	"search",
+	"workshop_download",
+];
+
 pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
 	let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
 		check_dir,
@@ -52,12 +66,20 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
 	// from another thread to work around this.
 	let (tx, rx) = std::sync::mpsc::channel::<tauri::ipc::Invoke<tauri::Wry>>();
 
+	let run = move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+		let resolver = invoke.resolver.clone();
+		let command = invoke.message.command().to_string();
+		if !handler(invoke) {
+			resolver.reject(format!("command {command} not found"));
+		}
+	};
+
 	std::thread::spawn(move || {
 		while let Ok(invoke) = rx.recv() {
-			let resolver = invoke.resolver.clone();
-			let command = invoke.message.command().to_string();
-			if !handler(invoke) {
-				resolver.reject(format!("command {command} not found"));
+			if WAITING_COMMANDS.contains(&invoke.message.command()) {
+				std::thread::spawn(move || run(invoke));
+			} else {
+				run(invoke);
 			}
 		}
 	});
