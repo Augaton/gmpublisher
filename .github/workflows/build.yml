@@ -123,6 +123,8 @@ jobs:
         fail_on_unmatched_files: true
 
   aur_publish:
+    # Disabled: it needs the AUR_* secrets, and the right to update the gmpublisher-bin package
+    if: false
     runs-on: ubuntu-latest
     needs: build_linux
     container: archlinux:base-devel
