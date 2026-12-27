@@ -11,7 +11,7 @@ use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
 };
-use steamworks::{PublishedFileId, SteamError};
+use steamworks::{ClientManager, PublishedFileId, SteamError, UpdateStatus, UpdateWatchHandle};
 use walkdir::WalkDir;
 
 #[cfg(not(target_os = "windows"))]
@@ -204,6 +204,17 @@ impl WorkshopIcon {
 	}
 }
 
+/// Deletes the packed GMA and its directory once publishing is over, whatever the outcome
+struct TempGMA(PathBuf);
+impl Drop for TempGMA {
+	fn drop(&mut self) {
+		std::fs::remove_file(&self.0).ok();
+		if let Some(dir) = self.0.parent() {
+			std::fs::remove_dir(dir).ok();
+		}
+	}
+}
+
 pub enum WorkshopUpdateType {
 	Creation {
 		title: String,
@@ -219,6 +230,13 @@ pub enum WorkshopUpdateType {
 		preview: Option<WorkshopIcon>,
 		changes: Option<String>,
 	},
+}
+
+/// The progress of the current upload step, or `None` if it has to start again from zero.
+/// Every step counts from zero, and the progress bar never goes backwards without a reset.
+fn step_progress(last_status: &mut UpdateStatus, status: UpdateStatus, progress: u64, total: u64) -> Option<f64> {
+	let same_step = std::mem::replace(last_status, status) == status;
+	(same_step && total > 0).then(|| progress as f64 / total as f64)
 }
 
 impl Steam {
@@ -279,25 +297,33 @@ impl Steam {
 			}
 		};
 
-		let mut last_processed;
+		self.wait_for_update(update_handle, result, transaction)
+	}
+
+	/// Follows an upload until Steam is done with it. Returns whether the user has to accept the Workshop legal agreement.
+	fn wait_for_update(
+		&self,
+		update_handle: UpdateWatchHandle<ClientManager>,
+		result: Arc<Mutex<Option<Result<(PublishedFileId, bool), SteamError>>>>,
+		transaction: &Transaction,
+	) -> Result<bool, PublishError> {
+		let mut last_status = UpdateStatus::Invalid;
 		let result = loop {
-			let (processed, progress, total) = update_handle.progress();
-			last_processed = processed;
-			if !matches!(processed, steamworks::UpdateStatus::Invalid) {
-				transaction.status(match processed {
-					steamworks::UpdateStatus::Invalid => unreachable!(),
-					steamworks::UpdateStatus::PreparingConfig => "PUBLISH_PREPARING_CONFIG",
-					steamworks::UpdateStatus::PreparingContent => "PUBLISH_PREPARING_CONTENT",
-					steamworks::UpdateStatus::UploadingContent => "PUBLISH_UPLOADING_CONTENT",
-					steamworks::UpdateStatus::UploadingPreviewFile => "PUBLISH_UPLOADING_PREVIEW_FILE",
-					steamworks::UpdateStatus::CommittingChanges => "PUBLISH_COMMITTING_CHANGES",
-				});
+			let (status, progress, total) = update_handle.progress();
+			match status {
+				UpdateStatus::Invalid => {}
+				UpdateStatus::PreparingConfig => transaction.status("PUBLISH_PREPARING_CONFIG"),
+				UpdateStatus::PreparingContent => transaction.status("PUBLISH_PREPARING_CONTENT"),
+				UpdateStatus::UploadingContent => transaction.status("PUBLISH_UPLOADING_CONTENT"),
+				UpdateStatus::UploadingPreviewFile => transaction.status("PUBLISH_UPLOADING_PREVIEW_FILE"),
+				UpdateStatus::CommittingChanges => transaction.status("PUBLISH_COMMITTING_CHANGES"),
 			}
-			if total == 0 || last_processed != processed {
-				transaction.progress_reset();
-			} else {
-				transaction.data(total);
-				transaction.progress(progress as f64 / total as f64);
+			match step_progress(&mut last_status, status, progress, total) {
+				Some(progress) => {
+					transaction.data(total);
+					transaction.progress(progress);
+				}
+				None => transaction.progress_reset(),
 			}
 
 			if !result.is_locked() && result.lock().is_some() {
@@ -356,41 +382,7 @@ impl Steam {
 				*result_ref.lock() = Some(result);
 			});
 
-		let mut last_processed;
-		let result = loop {
-			let (processed, progress, total) = update_handle.progress();
-			last_processed = processed;
-			if !matches!(processed, steamworks::UpdateStatus::Invalid) {
-				transaction.status(match processed {
-					steamworks::UpdateStatus::Invalid => unreachable!(),
-					steamworks::UpdateStatus::PreparingConfig => "PUBLISH_PREPARING_CONFIG",
-					steamworks::UpdateStatus::PreparingContent => "PUBLISH_PREPARING_CONTENT",
-					steamworks::UpdateStatus::UploadingContent => "PUBLISH_UPLOADING_CONTENT",
-					steamworks::UpdateStatus::UploadingPreviewFile => "PUBLISH_UPLOADING_PREVIEW_FILE",
-					steamworks::UpdateStatus::CommittingChanges => "PUBLISH_COMMITTING_CHANGES",
-				});
-			}
-			if total == 0 || last_processed != processed {
-				transaction.progress_reset();
-			} else {
-				transaction.data(total);
-				transaction.progress(progress as f64 / total as f64);
-			}
-
-			if !result.is_locked() && result.lock().is_some() {
-				break Arc::try_unwrap(result).unwrap().into_inner().unwrap();
-			} else {
-				self.run_callbacks();
-			}
-		};
-
-		match result {
-			Ok((_, legal_agreement)) => {
-				transaction.progress(1.);
-				Ok(legal_agreement)
-			}
-			Err(error) => Err(PublishError::SteamError(error)),
-		}
+		self.wait_for_update(update_handle, result, transaction)
 	}
 }
 
@@ -441,7 +433,7 @@ pub fn verify_whitelist(path: PathBuf) -> Result<(Vec<GMAEntry>, u64), PublishEr
 	{
 		#[cfg(not(target_os = "windows"))]
 		{
-			if !dedup.insert(relative_path.to_owned()) {
+			if !dedup.insert(relative_path.to_lowercase()) {
 				return Err(PublishError::DuplicateEntry(relative_path));
 			}
 		}
@@ -490,6 +482,11 @@ pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId
 	let id = transaction.id;
 
 	rayon::spawn(move || {
+		if !steam!().initialized() {
+			transaction.error(PublishError::SteamError(SteamError::NoConnection).to_string(), turbonone!());
+			return;
+		}
+
 		let preview = match WorkshopIcon::new(icon_path, upscale) {
 			Ok(icon) => icon,
 			Err(error) => {
@@ -497,6 +494,12 @@ pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId
 				return;
 			}
 		};
+
+		// Steam can't take an upload back, so the task can no longer be cancelled after this point
+		if transaction.aborted() {
+			return;
+		}
+		transaction.status("PUBLISH_STARTING");
 
 		let result = steam!().update_icon(addon_id, preview, &transaction);
 
@@ -533,6 +536,11 @@ pub fn publish(
 	let is_updating = update_id.is_some();
 
 	rayon::spawn(move || {
+		if !steam!().initialized() {
+			transaction.error(PublishError::SteamError(SteamError::NoConnection).to_string(), turbonone!());
+			return;
+		}
+
 		let preview = match icon_path {
 			Some(icon_path) => {
 				transaction.status("PUBLISH_PROCESSING_ICON");
@@ -558,7 +566,7 @@ pub fn publish(
 
 		let mut path = app_data!().temp_dir().to_owned();
 		path.pop();
-		path.push("gmpublisher_publishing");
+		path.push(format!("gmpublisher_publishing_{}", transaction.id)); // a cancelled task may still be packing
 
 		if std::fs::create_dir_all(&path).is_err() {
 			transaction.error("ERR_IO_ERROR", turbonone!());
@@ -566,6 +574,7 @@ pub fn publish(
 		}
 
 		path.push("gmpublisher.gma");
+		let _cleanup = TempGMA(path.clone());
 
 		{
 			let gma = GMAFile {
@@ -606,6 +615,10 @@ pub fn publish(
 			}
 		};
 
+		// Steam can't take an upload back, so the task can no longer be cancelled after this point
+		if transaction.aborted() {
+			return;
+		}
 		transaction.status("PUBLISH_STARTING");
 
 		let (id, result) = if let Some(id) = update_id {
@@ -635,8 +648,6 @@ pub fn publish(
 				&transaction,
 			)
 		};
-
-		ignore! { std::fs::remove_file(path) };
 
 		match result {
 			Ok(legal_agreement) => {
@@ -695,4 +706,20 @@ pub fn verify_icon(path: PathBuf) -> Result<(String, bool), Transaction> {
 			transaction.error(error.to_string(), turbonone!());
 			transaction
 		})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn progress_restarts_at_each_upload_step() {
+		let mut last = UpdateStatus::Invalid;
+		assert_eq!(step_progress(&mut last, UpdateStatus::Invalid, 0, 0), None);
+		assert_eq!(step_progress(&mut last, UpdateStatus::PreparingContent, 5, 10), None);
+		assert_eq!(step_progress(&mut last, UpdateStatus::PreparingContent, 10, 10), Some(1.));
+		assert_eq!(step_progress(&mut last, UpdateStatus::UploadingContent, 1, 10), None);
+		assert_eq!(step_progress(&mut last, UpdateStatus::UploadingContent, 2, 10), Some(0.2));
+		assert_eq!(step_progress(&mut last, UpdateStatus::UploadingContent, 0, 0), None);
+	}
 }

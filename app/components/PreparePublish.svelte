@@ -171,6 +171,19 @@
 		}
 	}
 
+	function listenPublish(transaction) {
+		transaction.listen(event => {
+			if (event.finished) {
+				$remountAddonScroller = true;
+				Steam.MyWorkshop = [];
+			}
+
+			if (event.finished || event.error || event.cancelled) {
+				$isPublishing = false;
+			}
+		});
+	}
+
 	async function publish() {
 		if (!readyForPublish || $isPublishing) return;
 		$isPublishing = true;
@@ -199,16 +212,7 @@
 				}});
 			});
 
-			transaction.listen(event => {
-				if (event.finished) {
-					$remountAddonScroller = true;
-					Steam.MyWorkshop = [];
-				}
-
-				if (event.finished || event.error) {
-					$isPublishing = false;
-				}
-			});
+			listenPublish(transaction);
 		});
 	}
 
@@ -331,16 +335,7 @@
 				}});
 			});
 
-			transaction.listen(event => {
-				if (event.finished) {
-					$remountAddonScroller = true;
-					Steam.MyWorkshop = [];
-				}
-
-				if (event.finished || event.error) {
-					$isPublishing = false;
-				}
-			});
+			listenPublish(transaction);
 		});
 	}
 </script>

@@ -214,7 +214,7 @@ impl TransactionServer {
 				webview_emit!("TransactionIncrProgress", (id, incr));
 			}
 			TransactionMessage::ResetProgress(id) => {
-				webview_emit!("TransactionResetProgress", id);
+				webview_emit!("TransactionResetProgress", (id,));
 			}
 		}
 	}
