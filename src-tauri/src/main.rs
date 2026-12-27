@@ -76,6 +76,15 @@ fn main() {
 	// https://v2.tauri.app/develop/debug/linux-graphics/
 	if cfg!(target_os = "linux") {
 		std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+
+		// In the AppImage, the page crashes when it shows some emojis: this file says which fonts to avoid.
+		// Another program that starts gmpublisher can also be an AppImage, without this file.
+		if let Some(appdir) = std::env::var_os("APPDIR") {
+			let fonts = std::path::Path::new(&appdir).join("usr/share/gmpublisher/fonts.conf");
+			if fonts.is_file() {
+				std::env::set_var("FONTCONFIG_FILE", fonts);
+			}
+		}
 	}
 
 	std::panic::set_hook(Box::new(logging::panic));

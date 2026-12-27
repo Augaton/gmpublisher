@@ -30,7 +30,11 @@ jobs:
             libssl-dev \
             libgtk-3-dev \
             libayatana-appindicator3-dev \
-            librsvg2-dev
+            librsvg2-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            patchelf \
+            xdg-utils
 
     - name: Install Rust
       run: |
@@ -46,7 +50,7 @@ jobs:
       run: npm ci
 
     - name: Build
-      run: npm run tauri build -- -v -- --locked
+      run: npm run tauri build -- -v --bundles deb,rpm,appimage -- --locked
 
     - name: Prepare ZIP
       run: |
@@ -60,6 +64,7 @@ jobs:
           src-tauri/target/release/gmpublisher_linux64.zip
           src-tauri/target/release/bundle/deb/gmpublisher_*.deb
           src-tauri/target/release/bundle/rpm/gmpublisher-*.rpm
+          src-tauri/target/release/bundle/appimage/gmpublisher_*.AppImage
         fail_on_unmatched_files: true
 
   build_windows:

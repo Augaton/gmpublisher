@@ -244,6 +244,13 @@ pub(super) fn stdin() -> bool {
 	// Remove the logging::panic() hook
 	let _ = std::panic::take_hook();
 
+	// An AppImage starts in its own directory. The paths are relative to the one that it was started from.
+	if std::env::var_os("APPIMAGE").is_some() {
+		if let Some(original_dir) = std::env::var_os("OWD") {
+			std::env::set_current_dir(original_dir).ok();
+		}
+	}
+
 	let mut matches = command().get_matches();
 
 	dprintln!("{:#?}", matches);
