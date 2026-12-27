@@ -1,24 +1,59 @@
-<h1 align="center"><a href="https://github.com/Augaton/gmpublisher/releases">Download</a></h1>
+<p align="center"><img src="public/img/logo.svg" width="128" alt=""/></p>
 
-<p align="center"><!--<img src="https://user-images.githubusercontent.com/14863743/115953578-41e5a580-a4e4-11eb-84d9-45b296f9e18d.png" alt="Logo"/><br/><br/>--><img src="https://github.com/WilliamVenner/gmpublisher/assets/14863743/8c514124-7f63-4d20-b6c6-25989c9bf528"/></p>
+<h1 align="center">gmpublisher</h1>
 
-# ⚙️ gmpublisher
+<p align="center">Publish, update, download and extract Garry's Mod Workshop addons.</p>
 
-A powerful and feature-packed Workshop publisher for Garry's Mod is finally here!
+<p align="center"><b><a href="https://github.com/Augaton/gmpublisher/releases/latest">Download</a></b> · <a href="#installation">Installation</a> · <a href="#command-line">Command line</a> · <a href="https://github.com/Augaton/gmpublisher/issues">Report a problem</a></p>
 
-[Click for downloads](https://github.com/Augaton/gmpublisher/releases)
+![The addons you published on the Workshop](https://user-images.githubusercontent.com/14863743/115953601-5f1a7400-a4e4-11eb-831c-d6a924afbf33.png)
 
-###### Are you a developer? You may also like my [VSCode GLua Enhanced](https://github.com/WilliamVenner/vscode-glua-enhanced) extension!
+This is a fork of [gmpublisher by William Venner](https://github.com/WilliamVenner/gmpublisher), with [more features and fixes](#what-this-fork-adds).
 
-## 📦 Installation
+## Features
 
-### Windows and macOS
+* **Publish and update** your addons without gmad or gmpublish, with an animated GIF as the icon if you like
+* **Download and extract** many Workshop items or whole collections at once
+* **Browse, search and extract** your installed addons and any GMA file, including old formats
+* **See which addons take up the most space** on your disk
+* **Update addons from a script** with the [command line](#command-line)
 
-The easiest way to install is by downloading gmpublisher from the [releases page](https://github.com/Augaton/gmpublisher/releases).
+What doesn't need the Workshop also works without an Internet connection.
+
+| Update an addon | Download and extract |
+|---|---|
+| ![The form to update an addon](https://user-images.githubusercontent.com/14863743/115954341-5b88ec00-a4e8-11eb-8f27-c03d43df165a.png) | ![The downloader](https://user-images.githubusercontent.com/14863743/115953639-9db02e80-a4e4-11eb-935d-bad41cd30bde.png) |
+| **Search your addons** | **Find the largest addons** |
+| ![The search results](https://user-images.githubusercontent.com/14863743/115953616-7c4f4280-a4e4-11eb-95c0-add80b1d41bd.png) | ![The addon size analyzer](https://user-images.githubusercontent.com/14863743/115953801-845bb200-a4e5-11eb-8fc2-8b142f2be237.png) |
+
+The screenshots show version 2.0.0, so some details have changed.
+
+### What this fork adds
+
+* Publish several addons in a row: they wait for their turn in a queue
+* Write the description of a new addon before publishing it
+* Ignore files for a single addon, and not only for all of them
+* Get a warning about uncompressed textures, with the space you would save
+* Update an addon from the command line
+* Install from a `.deb` or `.rpm` package, or with `makepkg` on Arch Linux
+* Use the app in Japanese
+* Many fixes: for example, a full disk no longer publishes a truncated addon
+
+## Installation
+
+You need Steam, with an account that owns Garry's Mod. Download the file for your system from the [latest release](https://github.com/Augaton/gmpublisher/releases/latest).
+
+### Windows
+
+Run the `.msi` file. It also lets you extract `.gma` files by opening them.
+
+### macOS
+
+Extract `gmpublisher_macOS.app.zip` and open `gmpublisher.app`. It works on Intel and Apple silicon. The app isn't signed by an identified developer, so macOS may block it the first time: you can allow it in **System Settings > Privacy & Security**.
 
 ### Linux
 
-Download the package for your distribution from the [releases page](https://github.com/Augaton/gmpublisher/releases), then run the matching command in your download folder. Dependencies are installed automatically.
+Run the command for your distribution in your download folder. It also installs the dependencies.
 
 **Fedora**
 
@@ -34,7 +69,7 @@ sudo apt install ./gmpublisher_*_amd64.deb
 
 **Arch Linux**
 
-Build the package with `makepkg`, which also installs the dependencies. You need the `base-devel` package. Run the same commands to update.
+Build the package with `makepkg`. You need the `base-devel` package. Run the same commands to update.
 
 ```sh
 curl -LO https://github.com/Augaton/gmpublisher/raw/master/PKGBUILD
@@ -43,26 +78,7 @@ makepkg -si
 
 **Other distributions**
 
-Extract the ZIP file and run `gmpublisher`. You need glibc 2.35 or later, GTK 3 and WebKitGTK 4.1 from your distribution.
-
-## Tutorials
-
-[DanFMN - Fastest Way to Upload a Garry's Mod Addon To Workshop](https://youtu.be/_syLXTFXmgM)
-
-[DarkFated - GMPublisher Guide in Russian](https://youtu.be/ldjHm85AnYk)
-
-## Features
-
-* Doesn't depend on gmad.exe or gmpublish.exe
-* Publish & update your Workshop items
-* Extract, search and browse GMA files and installed addons
-* Bulk download & extract Workshop items and collections
-* Upload animated GIFs as your Workshop item's icon
-* Analyze which addons are taking up the most disk space using the addon size analyzer treemap
-* Supports legacy SteamPipe addons and old GMA versions
-* Works without an Internet connection
-* [Command line](#command-line), to update addons and extract GMA files from scripts
-* (Windows) .GMA file type association for quick extraction
+Extract `gmpublisher_linux64.zip` and run `gmpublisher`. You need glibc 2.35 or later, GTK 3 and WebKitGTK 4.1 from your distribution.
 
 ## Command line
 
@@ -87,69 +103,41 @@ The exit code is 0 if it worked, and 1 or 2 otherwise.
 
 On Windows, use the path to `gmpublisher.exe`. A `.bat` script waits for it to finish, but PowerShell doesn't unless you use `Start-Process -Wait`. On macOS, the program is `gmpublisher.app/Contents/MacOS/gmpublisher`.
 
-## Languages
+## Help
 
-![](https://user-images.githubusercontent.com/14863743/115954244-ce459780-a4e7-11eb-9237-92eab7d17814.png) English
+* **Tutorials**, made for the original version: [the fastest way to upload an addon](https://youtu.be/_syLXTFXmgM) by DanFMN, and [a guide in Russian](https://youtu.be/ldjHm85AnYk) by DarkFated.
+* **Problems**: [open an issue](https://github.com/Augaton/gmpublisher/issues) and attach `stdout.log` and `stderr.log`. By default, they are in `%temp%\gmpublisher\logs` on Windows, `$TMPDIR/gmpublisher/logs` on macOS and `/tmp/gmpublisher/logs` on Linux.
 
-![](https://user-images.githubusercontent.com/14863743/115954306-195faa80-a4e8-11eb-8489-07ceca216211.png) French
+## Translations
 
-![](https://user-images.githubusercontent.com/14863743/115954290-03ea8080-a4e8-11eb-86df-9001929981a7.png) German
+The app is available in English, Chinese (Simplified), Dutch, French, German, Japanese, Korean, Polish, Portuguese (Brazil), Russian, Spanish, Turkish and Ukrainian.
 
-![](https://user-images.githubusercontent.com/14863743/115957563-18844400-a4fb-11eb-9828-cf76b15c6a48.png) Russian
+To add a language, copy [`i18n/en.json`](i18n/en.json) to a file named after the code of the language, such as `it.json`, and translate its texts. The app finds the new file by itself when it is built. Texts missing from a translation are shown in English.
 
-![](https://user-images.githubusercontent.com/14863743/116080210-ad6c7600-a690-11eb-8c26-33de913e7ad0.png) Polish
+## Development
 
-![](https://user-images.githubusercontent.com/14863743/115975014-223c9480-a559-11eb-81c4-6a0bfc0fdb9d.png) Turkish
+gmpublisher is a [Tauri](https://tauri.app/) app: the backend is in Rust, in [`src-tauri`](src-tauri), and the interface is in Svelte, in [`app`](app). It talks to Steam with [steamworks-rs](https://crates.io/crates/steamworks).
 
-![](https://user-images.githubusercontent.com/14863743/116463612-cfb5ed80-a862-11eb-81f1-fb453cf77da5.png) Portuguese (Brazil)
+You need [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/) 22 and the [system dependencies of Tauri](https://tauri.app/start/prerequisites/).
 
-![](https://user-images.githubusercontent.com/14863743/115976530-d7297e00-a566-11eb-9fe0-113c59ce49ce.png) Spanish
+```sh
+npm install
+npm run tauri dev    # run the app and reload it after each change
+npm run tauri build  # build the app and its packages
+```
 
-![](https://user-images.githubusercontent.com/14863743/123729167-754e0300-d88c-11eb-9dae-6fb82e0ca0ce.png) Chinese
+To run the tests on Linux:
 
-![](https://user-images.githubusercontent.com/14863743/123729280-9dd5fd00-d88c-11eb-8aee-0360615d4d57.png) Dutch
+```sh
+npm run build
+cd src-tauri
+LD_LIBRARY_PATH="$PWD/lib/steam_api/redistributable_bin/linux64" cargo test
+```
 
-🇯🇵 Japanese
+On Windows, add `src-tauri\lib\steam_api\redistributable_bin\win64` to your `PATH` instead.
 
-![](https://github.com/WilliamVenner/gmpublisher/assets/14863743/31a1a199-1427-483c-bf6c-140116e3f445) Korean
+## Credits and license
 
-![](https://github.com/Blueberryy/gmpublisher/assets/36592509/319e7681-46c4-4a79-9fdc-99db49bd2ccb) Ukrainian
+gmpublisher was created by [William Venner](https://github.com/WilliamVenner), who also makes [GLua Enhanced](https://github.com/WilliamVenner/vscode-glua-enhanced) for VS Code. Thanks to everyone who contributed code and translations.
 
-
-[Want to translate gmpublisher to your language?](https://github.com/Augaton/gmpublisher/tree/master/i18n)
-
-## Requirements
-
-Windows, macOS or Linux (see [Installation](#-installation) for the supported distributions)
-
-## Technical Stuff
-
-* The program makes heavy use of multithreading, and will work best on processors with a decent amount of cores.
-* Made using [Rust](https://www.rust-lang.org/) (backend) and [Svelte](https://svelte.dev/) (frontend)
-* This is not an Electron app; this is a [Tauri](https://github.com/tauri-apps/tauri) app. Big thanks to all the contributors to Tauri for their amazing work on finally killing Electron for good.
-* gmpublisher uses the fantastic [steamworks-rs](https://crates.io/crates/steamworks) library for interfacing with the [Steamworks SDK](https://partner.steamgames.com/doc/api)
-* The program is only about ~10 MB
-
-## Media
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953601-5f1a7400-a4e4-11eb-831c-d6a924afbf33.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953605-63469180-a4e4-11eb-9f96-90b992cbffc4.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115954341-5b88ec00-a4e8-11eb-8f27-c03d43df165a.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953616-7c4f4280-a4e4-11eb-95c0-add80b1d41bd.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953639-9db02e80-a4e4-11eb-935d-bad41cd30bde.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115958825-00afbe80-a501-11eb-81da-6d53a94eddbf.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953801-845bb200-a4e5-11eb-8fc2-8b142f2be237.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953820-99d0dc00-a4e5-11eb-93a4-36e8b2248e87.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953827-a35a4400-a4e5-11eb-9691-48e520eb9bb1.png)
-
-![Screenshot](https://user-images.githubusercontent.com/14863743/115953670-bb7d9380-a4e4-11eb-8f54-f43fcd153d90.png)
-
-<p align="center"><img src="https://i.imgur.com/Un4akZe.gif"/></p>
+It is distributed under the [GPL-3.0 license](LICENSE).
