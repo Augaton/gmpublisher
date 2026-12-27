@@ -219,15 +219,6 @@
 	function isFormValid() {
 		if (pathValue.length === 0 || pathFailMessage !== null) return false;
 
-		let chosenAddonTag = false;
-		for (let i = 0; i < chosenAddonTags.length; i++) {
-			if (chosenAddonTags[i] !== null) {
-				chosenAddonTag = true;
-				break;
-			}
-		}
-		if (!chosenAddonTag) return false;
-
 		if (titleInput.value.trim().length === 0) return false;
 
 		if (addonTypeInput.value === 'default') return false;
