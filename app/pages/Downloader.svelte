@@ -6,7 +6,7 @@
 </script>
 
 <script>
-	import { CloudDownload, Cross, Folder, FolderAdd, LinkChain } from 'akar-icons-svelte';
+	import Icon from '../components/Icon.svelte';
 	import { _ } from 'svelte-i18n';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
@@ -240,18 +240,18 @@
 <main class="hide-scroll">
 	<div id="top-controls">
 		<div id="download" class="icon-button" on:click={browseGMA} use:tippyFollow={$_('bulk_extract_gmas')}>
-			<Folder size="1.2rem"/>
+			<Icon name="Folder" size="1.2rem"/>
 		</div>
 		<div id="download-input-container">
 			<input type="text" id="download-input" placeholder={$_('download-input')} on:paste={parseInput} on:change={parseInput} on:input={checkEmptyInput} on:focus={showFocusTip} on:blur={hideFocusTip}/>
-			<LinkChain size="1rem"/>
+			<Icon name="LinkChain" size="1rem"/>
 		</div>
 	</div>
 
 	<div id="layout">
 		<div id="downloading">
 			<h2>
-				<CloudDownload size="2rem"/>
+				<Icon name="CloudDownload" size="2rem"/>
 				{$_('downloading')}
 				{#if downloadingWorkers > 0}
 					<img src="/img/dog.gif" class="working"/>
@@ -307,7 +307,7 @@
 
 		<div id="extracting">
 			<h2>
-				<FolderAdd size="2rem"/>
+				<Icon name="FolderAdd" size="2rem"/>
 				{$_('extracting')}
 				{#if extractingWorkers > 0}
 					<img src="/img/dog.gif" class="working"/>
@@ -317,7 +317,7 @@
 				<table class:idle={extractingJobs.length === 0}>
 					<thead>
 						<tr>
-							<th class="controls"><Cross size="1rem"/><LinkChain size="1rem"/></th>
+							<th class="controls"><Icon name="Cross" size="1rem"/><Icon name="LinkChain" size="1rem"/></th>
 							<th class="details">{$_('addon')}</th>
 							<th class="speed">{$_('speed')}</th>
 							<th class="total">{$_('total_filesize')}</th>

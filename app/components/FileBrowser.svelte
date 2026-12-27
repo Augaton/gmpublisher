@@ -3,7 +3,7 @@
 	import { _ } from 'svelte-i18n';
 	import filesize from 'filesize';
 	import { tippyFollow } from '../tippy.js';
-	import { ChevronUp, Copy, Folder, FolderAdd } from 'akar-icons-svelte';
+	import Icon from './Icon.svelte';
 	import { afterUpdate, onDestroy } from 'svelte';
 	import Dead from './Dead.svelte';
 	import * as dialog from '@tauri-apps/plugin-dialog';
@@ -24,7 +24,7 @@
 		path: '',
 	};
 
-	function initBrowser() {
+	function initBrowser(list) {
 		browsing = undefined;
 		total_files = 0;
 		entries = {
@@ -33,8 +33,8 @@
 			path: '',
 		};
 
-		for (let i = 0; i < $entriesList.length; i++) {
-			const entry = $entriesList[i];
+		for (let i = 0; i < list.length; i++) {
+			const entry = list[i];
 			const components = entry.path.split('/');
 			let path = entries;
 			let path_str = '';
@@ -138,7 +138,6 @@
 		return count;
 	}
 
-	if (browsePath) initBrowser();
 	if (entriesList && entriesList.subscribe) {
 		onDestroy(entriesList.subscribe(initBrowser));
 	}
@@ -147,7 +146,7 @@
 <main id="file-browser">
 	<div id="nav">
 		{#if browsePath}
-			<div id="up" class="control" on:click={goUp}><ChevronUp size="1rem"/></div>
+			<div id="up" class="control" on:click={goUp}><Icon name="ChevronUp" size="1rem"/></div>
 			<div id="path" class="select hide-scroll" bind:this={pathContainer}>
 				{#if browsing}
 					{browsePath.replace(/\\/g, '/')}{browsing.path.length > 0 ? '/' : ''}{browsing.path}
@@ -155,8 +154,8 @@
 					{browsePath.replace(/\\/g, '/')}
 				{/if}
 			</div>
-			<div id="copy" class="control" on:click={copy} use:tippyFollow={$_('copy_path')}><Copy size="1rem"/></div>
-			<div id="open" class="control" on:click={open} use:tippyFollow={$_('open_addon_location')}><Folder size="1rem"/></div>
+			<div id="copy" class="control" on:click={copy} use:tippyFollow={$_('copy_path')}><Icon name="Copy" size="1rem"/></div>
+			<div id="open" class="control" on:click={open} use:tippyFollow={$_('open_addon_location')}><Icon name="Folder" size="1rem"/></div>
 		{:else}
 			<div id="path" class="select hide-scroll" bind:this={pathContainer}>
 				<div style="text-align:center">{$_('file_browser')}</div>
@@ -168,7 +167,7 @@
 		{#if !browsePath && fileSelect}
 			<div id="file-select" on:click={selectFile}>
 				<div>
-					<FolderAdd size="4rem" stroke-width="1"/>
+					<Icon name="FolderAdd" size="4rem" stroke-width="1"/>
 					<div>{$_('file_browser_select')}</div>
 				</div>
 			</div>

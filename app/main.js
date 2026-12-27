@@ -1,4 +1,5 @@
 import { switchLanguage } from './i18n.js';
+import { mount } from 'svelte';
 import App from './App.svelte';
 
 function rgbToHsl(r, g, b) {
@@ -51,7 +52,7 @@ __GMPUBLISHER__(() => {
 	updateCustomColor('error', AppSettings.color_error);
 });
 
-var app = new App({
+var app = mount(App, {
 	target: document.body
 });
 

@@ -1,80 +1,62 @@
-<svelte:options accessors={true}/>
-
 <script>
-	import { Cross, Check, CircleAlert } from "akar-icons-svelte";
+	import Icon from './Icon.svelte';
 	import { tippyFollow } from '../tippy.js';
 	import { _ } from 'svelte-i18n';
 	import { translateError } from '../i18n';
-	import { taskHeight, tasksMax, tasks, tasksNum } from '../transactions.js';
+	import { taskHeight, tasks } from '../transactions.js';
 	import { onDestroy, onMount } from "svelte";
 	import Loading from './Loading.svelte';
 
-	export let transaction;
-	export let statusTextFn;
+	export let task;
 	export let pos;
 
-	export let expired = false;
-	export let destroyed = false;
+	const { transaction, text } = task;
 
 	let progress = 0;
+	let status = transaction ? text({ progress: 0 }) : text;
 	let error = null;
 	let finished = false;
 	let cancelled = false;
 	let cancellable = transaction?.cancellable;
+	let expired = false;
 
-	let taskElem;
-
+	// An expired task fades away where it is
 	let y = 0;
-	export let shift = () => {
-		let swingPos = pos;
-		if ($tasksNum < $tasksMax)
-			swingPos = (($tasksMax - $tasksNum) + pos);
+	$: if (!expired) y = pos * taskHeight * 1.5;
 
-		y = (swingPos * taskHeight) + (swingPos * (taskHeight / 2));
-	}
-	shift();
-	let subscriptions = [tasksNum.subscribe(shift), tasksMax.subscribe(shift), tasks.subscribe(shift)];
+	let timeout;
+	onDestroy(() => clearTimeout(timeout));
 
-	function unsubscribe() {
-		for (let i = 0; i < subscriptions.length; i++)
-			subscriptions[i]();
+	function remove() {
+		$tasks = $tasks.filter(other => other !== task);
 	}
-
-	function destroy() {
-		if (destroyed) return;
-		unsubscribe();
-		destroyed = true;
-		$tasks = $tasks;
-	}
-	onDestroy(destroy);
 
 	function expire() {
-		if (destroyed || expired) return;
+		if (expired) return;
 		expired = true;
-		setTimeout(destroy, 500);
+		task.expired = true;
+		$tasks = $tasks;
+		clearTimeout(timeout);
+		timeout = setTimeout(remove, 500);
 	}
 
 	function finish() {
-		if (finished || destroyed || expired) return;
+		if (finished || expired) return;
 		finished = true;
-		let delay = setTimeout(expire, 2500);
-		subscriptions.push(() => clearTimeout(delay));
+		timeout = setTimeout(expire, 2500);
 	}
 
 	function cancel() {
-		if (finished || cancelled || destroyed || expired) return;
-		cancelled = true;
+		if (finished || cancelled || expired) return;
 		transaction.cancel();
-		finish();
 	}
 
-	let statusText;
 	onMount(() => {
 		if (!transaction) {
 			// Task message
 			finish();
 		} else {
-			transaction?.listen(event => {
+			transaction.listen(event => {
 				cancellable = transaction.cancellable;
 
 				if ('progress' in event) {
@@ -89,8 +71,8 @@
 					expire();
 				}
 
-				if (!finished && !cancelled && statusText) {
-					statusText.textContent = statusTextFn(transaction);
+				if (!finished) {
+					status = text(transaction);
 				}
 			});
 		}
@@ -100,7 +82,7 @@
 	// TODO internationalize error strings
 </script>
 
-<div bind:this={taskElem} class="task" class:error={error || cancelled} class:pending={!finished} style="transform: translateY({y}px)" class:expired={expired}>
+<div class="task" class:error={error || cancelled} class:pending={!finished} style="transform: translateY({y}px)" class:expired={expired}>
 	<div>
 		{#if !error && !cancelled}
 			<div id="progress" style="width: {finished ? 100 : progress}%"></div>
@@ -108,25 +90,21 @@
 		<div id="content">
 			<div id="status">
 				<Loading inline={true}/>
-				<Check id="finished" stroke-width="3"/>
-				<CircleAlert id="error" stroke-width="3"/>
+				<Icon name="Check" id="finished" stroke-width="3"/>
+				<Icon name="CircleAlert" id="error" stroke-width="3"/>
 			</div>
 			{#if error}
 				{translateError(...error)}
 			{:else if cancelled}
 				{$_('cancelled')}
-			{:else if finished}
-				{#if transaction}
-					{$_('done')}
-				{:else}
-					{statusTextFn}
-				{/if}
-			{:else if transaction}
-				<span bind:this={statusText}>{statusTextFn({ progress: 0 })}</span>
+			{:else if finished && transaction}
+				{$_('done')}
+			{:else}
+				{status}
 			{/if}
 		</div>
 		{#if cancellable && !finished && !cancelled && !expired}
-			<div id="cancel" use:tippyFollow={$_('cancel')} on:click={cancel}><Cross id="cancel" stroke-width="3"/></div>
+			<div id="cancel" use:tippyFollow={$_('cancel')} on:click={cancel}><Icon name="Cross" id="cancel" stroke-width="3"/></div>
 		{/if}
 	</div>
 </div>

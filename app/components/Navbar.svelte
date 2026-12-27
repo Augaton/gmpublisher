@@ -1,7 +1,7 @@
 <script>
 	import { tippy } from '../tippy';
 	import { _ } from 'svelte-i18n';
-	import { Rss, TriangleAlert } from 'akar-icons-svelte';
+	import Icon from './Icon.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import Search from './Search.svelte';
@@ -71,9 +71,9 @@
 	<UpdateNotification/>
 
 	{#if steamConnected}
-		<span class="nav-icon" use:tippy={'✔ ' + $_('steam_connected')}><Rss id="steam-connection" size="1.5rem" stroke-width="1.5"/></span>
+		<span class="nav-icon" use:tippy={'✔ ' + $_('steam_connected')}><Icon name="Rss" id="steam-connection" size="1.5rem" stroke-width="1.5"/></span>
 	{:else}
-		<span class="nav-icon" use:tippy={'❌ ' + $_('steam_disconnected')}><TriangleAlert class="icon error" id="steam-connection" size="1.5rem" stroke-width="1.5"/></span>
+		<span class="nav-icon" use:tippy={'❌ ' + $_('steam_disconnected')}><Icon name="TriangleAlert" class="icon error" id="steam-connection" size="1.5rem" stroke-width="1.5"/></span>
 	{/if}
 
 	<Settings/>

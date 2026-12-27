@@ -6,7 +6,7 @@
 <script>
 	import { _ } from 'svelte-i18n';
 	import Modal from '../components/Modal.svelte';
-	import { CloudUpload, Cross, Folder, LinkOut } from 'akar-icons-svelte';
+	import Icon from './Icon.svelte';
 	import { tippyFollow, tippy } from '../tippy';
 	import * as dialog from '@tauri-apps/plugin-dialog';
 	import { invoke } from '@tauri-apps/api/core';
@@ -334,7 +334,7 @@
 <Modal id="prepare-publish" active={$preparePublish} cancel={togglePreparePublish}>
 	<div id="details-container" class="hide-scroll">
 		{#if $updatingAddon}
-			<div id="ws-link"><a class="color" href="https://steamcommunity.com/sharedfiles/filedetails/?id={$updatingAddon.id}" target="_blank">{$_('workshop_page')}<LinkOut size=".8rem"/></a></div>
+			<div id="ws-link"><a class="color" href="https://steamcommunity.com/sharedfiles/filedetails/?id={$updatingAddon.id}" target="_blank">{$_('workshop_page')}<Icon name="LinkOut" size=".8rem"/></a></div>
 		{/if}
 
 		{#if gmaIconBase64}
@@ -359,12 +359,12 @@
 		{/if}
 		<div id="icon-browse-container">
 			{#if gmaIconBase64 && !$updatingAddon}
-				<div id="icon-browse" on:click={removeIcon}><Cross size="1rem"/>{$_('remove_icon')}</div>
+				<div id="icon-browse" on:click={removeIcon}><Icon name="Cross" size="1rem"/>{$_('remove_icon')}</div>
 			{:else}
-				<div id="icon-browse" on:click={browseIcon}><Folder size="1rem"/>{$_('browse')}</div>
+				<div id="icon-browse" on:click={browseIcon}><Icon name="Folder" size="1rem"/>{$_('browse')}</div>
 			{/if}
 			{#if $updatingAddon && !$isPublishing}
-				<div id="icon-publish" on:click={publishIcon} use:tippy={$_('publish_icon')} class:disabled={gmaIconPath == null}><CloudUpload size="1rem"/></div>
+				<div id="icon-publish" on:click={publishIcon} use:tippy={$_('publish_icon')} class:disabled={gmaIconPath == null}><Icon name="CloudUpload" size="1rem"/></div>
 			{/if}
 		</div>
 		<p>{$_('icon_instructions')}</p>
@@ -377,7 +377,7 @@
 
 		<div class="path-container" bind:this={pathInputContainer}>
 			<input type="text" class:error={pathFailMessage?.length > 0} bind:this={pathInput} id="path" placeholder={$_('addon_path')} required on:change={() => onPathChanged(pathInput.value, true)} value={pathValue}/>
-			<div class="browse icon-button" on:click={browseAddon}><Folder size="1rem"/></div>
+			<div class="browse icon-button" on:click={browseAddon}><Icon name="Folder" size="1rem"/></div>
 		</div>
 
 		<span use:tippy={$updatingAddon ? $_('update_addon_title_via_steam') : null}>
@@ -429,7 +429,7 @@
 				{#if $isPublishing}
 					<Loading size="1.1rem"/>
 				{:else}
-					<CloudUpload size="1.1rem"/>{$_('update_exclamation')}
+					<Icon name="CloudUpload" size="1.1rem"/>{$_('update_exclamation')}
 				{/if}
 			</div>
 		{:else}
@@ -437,7 +437,7 @@
 				{#if $isPublishing}
 					<Loading size="1.1rem"/>
 				{:else}
-					<CloudUpload size="1.1rem"/>{$_('publish_exclamation')}
+					<Icon name="CloudUpload" size="1.1rem"/>{$_('publish_exclamation')}
 				{/if}
 			</div>
 		{/if}
