@@ -3,8 +3,8 @@ use std::{
 	cell::Cell,
 	collections::HashMap,
 	fs::{self, File, OpenOptions},
-	io::{Seek, SeekFrom},
-	path::PathBuf,
+	io::{Seek, SeekFrom, Write},
+	path::{Path, PathBuf},
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
 
 use crate::GMOD_APP_ID;
 use lazy_static::lazy_static;
-use parking_lot::{RwLock, RwLockReadGuard};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use serde::{Deserialize, Serialize};
 use steamworks::PublishedFileId;
 
@@ -152,7 +152,20 @@ impl Settings {
 			std::fs::create_dir_all(parent)?;
 		}
 
-		Ok(serde_json::ser::to_writer(File::create(&*APP_SETTINGS_PATH)?, self)?)
+		// Follow a link to the settings instead of replacing it
+		self.save_to(&crate::path::canonicalize(APP_SETTINGS_PATH.to_owned()))
+	}
+
+	/// Replaces the file in a single step, so that a crash or a full disk leaves the previous settings instead of a truncated file.
+	fn save_to(&self, path: &Path) -> Result<(), anyhow::Error> {
+		static SAVING: Mutex<()> = parking_lot::const_mutex(()); // the temporary file is shared
+		let _saving = SAVING.lock();
+
+		let temp_path = path.with_extension("json.tmp");
+		let mut f = File::create(&temp_path)?;
+		f.write_all(&serde_json::to_vec(self)?)?;
+		f.sync_all()?;
+		Ok(fs::rename(temp_path, path)?)
 	}
 
 	pub fn sanitize(&mut self) {
@@ -457,6 +470,32 @@ pub fn write_tauri_settings() -> Option<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn failed_save_keeps_the_previous_settings() {
+		let dir = std::env::temp_dir().join(format!("gmpublisher_test_settings_{}", std::process::id()));
+		fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("settings.json");
+		let sounds = || serde_json::from_slice::<Settings>(&fs::read(&path).unwrap()).unwrap().sounds;
+
+		let mut settings = Settings::default();
+		settings.save_to(&path).unwrap();
+		settings.sounds = false;
+		settings.save_to(&path).unwrap();
+		let replaced = sounds();
+		let left = fs::read_dir(&dir).unwrap().count();
+
+		fs::create_dir(dir.join("settings.json.tmp")).unwrap(); // makes writing impossible
+		settings.sounds = true;
+		let failed = settings.save_to(&path);
+		let kept = sounds();
+		fs::remove_dir_all(&dir).unwrap();
+
+		assert!(!replaced);
+		assert_eq!(left, 1);
+		assert!(failed.is_err());
+		assert!(!kept);
+	}
 
 	#[test]
 	fn sanitize_keeps_missing_local_paths() {
