@@ -113,7 +113,7 @@
 
 <main class:results={searchResults.length > 0}>
 	<div id="input-container">
-		<input type="text" id="search" placeholder={$_('search')} on:input={updateSearch} on:paste={updateSearch} on:change={updateSearch} on:keydown={updateSearch} bind:this={searchInput}/>
+		<input type="text" id="search" placeholder={$_('search')} on:input={updateSearch} bind:this={searchInput}/>
 		{#if isSearching}
 			<span id="cancel-search" on:click={clearSearch}><Cross size="1rem"/></span>
 		{:else}

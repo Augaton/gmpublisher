@@ -1,10 +1,13 @@
 use byteorder::{LittleEndian, WriteBytesExt};
 use lazy_static::lazy_static;
-use rayon::ThreadPool;
+use rayon::{
+	iter::{IntoParallelRefIterator, ParallelIterator},
+	ThreadPool,
+};
 use std::{
 	collections::{BTreeMap, BTreeSet, HashMap, LinkedList},
 	fs::{self, File},
-	io::{BufWriter, Seek, Write},
+	io::{self, BufWriter, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	time::SystemTime,
 };
@@ -22,7 +25,55 @@ lazy_static! {
 	static ref THREAD_POOL: ThreadPool = thread_pool!();
 }
 
-impl NTStringWriter for BufWriter<File> {}
+/// How many files are read in parallel before being written, and how much of each: this is what limits the memory used
+const READ_AHEAD_FILES: usize = 64;
+const READ_AHEAD_SIZE: u64 = 1024 * 1024;
+const COPY_BUFFER_SIZE: usize = 256 * 1024;
+
+/// Opens a file and reads its start, which is all of it for most files
+fn read_ahead(path: &Path) -> io::Result<impl Read> {
+	let src = File::open(path)?;
+	let mut start = Vec::new();
+	(&src).take(READ_AHEAD_SIZE).read_to_end(&mut start)?;
+	Ok(Cursor::new(start).chain(src))
+}
+
+/// Appends a file to the GMA, and returns its size and its checksum. `contents_crc32` is the checksum of all the files.
+/// Returns `None` if the transaction was cancelled, or if the file can't be read, in which case the error has been sent.
+fn copy_file<R: Read>(
+	path: &Path,
+	src: io::Result<R>,
+	f: &mut BufWriter<File>,
+	buf: &mut [u8],
+	contents_crc32: &mut crc32fast::Hasher,
+	transaction: &Transaction,
+) -> Result<Option<(u64, u32)>, GMAError> {
+	let unreadable = |_| {
+		transaction.error("ERR_PATH_IO_ERROR", path.display().to_string());
+		Ok(None)
+	};
+
+	let mut src = match src {
+		Ok(src) => src,
+		Err(err) => return unreadable(err),
+	};
+	let mut size = 0;
+	let mut crc32 = crc32fast::Hasher::new();
+	while !transaction.aborted() {
+		match src.read(buf) {
+			Ok(0) => return Ok(Some((size, crc32.finalize()))),
+			Ok(len) => {
+				f.write_all(&buf[..len])?;
+				crc32.update(&buf[..len]);
+				contents_crc32.update(&buf[..len]); // much faster than combining the checksum of each file
+				size += len as u64;
+			}
+			Err(err) if err.kind() == ErrorKind::Interrupted => {}
+			Err(err) => return unreadable(err),
+		}
+	}
+	Ok(None)
+}
 
 /// Lists the files of an addon with their path relative to its directory, except the ignored ones.
 /// The preview and the GMA both rely on it, so that what is shown is what gets published.
@@ -53,6 +104,7 @@ impl GMAFile {
 
 	pub fn create<P: AsRef<Path>>(&self, src_path: P, transaction: Transaction) -> Result<(), GMAError> {
 		let mut f = self.write()?;
+		let mut head = Vec::new(); // everything before the contents of the files
 
 		let src_path = src_path.as_ref();
 
@@ -64,141 +116,108 @@ impl GMAFile {
 			GMAMetadata::Standard { title, .. } => (title.as_str(), Some(metadata)),
 		};
 
-		f.write_all(GMA_HEADER)?;
+		head.write_all(GMA_HEADER)?;
 
-		f.write_u8(3)?; // gma version
+		head.write_u8(3)?; // gma version
 
 		// steamid [unused]
-		f.write_u64::<LittleEndian>(0)?;
+		head.write_u64::<LittleEndian>(0)?;
 
 		// timestamp [unused]
-		f.write_u64::<LittleEndian>(match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
+		head.write_u64::<LittleEndian>(match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
 			Ok(unix) => unix.as_secs(),
 			Err(_) => 0,
 		})?;
 
 		// required content [unused]
-		f.write_u8(0)?;
+		head.write_u8(0)?;
 
 		// addon name
-		f.write_nt_string(title)?;
+		head.write_nt_string(title)?;
 
 		// addon description
 		match addon_json {
-			Some(addon_json) => f.write_nt_string(serde_json::ser::to_string(addon_json).as_deref().unwrap())?,
-			None => f.write_nt_string("Description")?,
+			Some(addon_json) => head.write_nt_string(serde_json::ser::to_string(addon_json).as_deref().unwrap())?,
+			None => head.write_nt_string("Description")?,
 		};
 
 		// addon author [unused]
-		f.write_nt_string("Author Name")?;
+		head.write_nt_string("Author Name")?;
 
 		// addon version [unused]
-		f.write_i32::<LittleEndian>(1)?;
+		head.write_i32::<LittleEndian>(1)?;
 
 		// file list
-		let mut file_list: BTreeMap<String, (usize, u64, Box<[u8]>)> = BTreeMap::new();
-		let (rx, total) = {
-			let (tx, rx) = crossbeam::channel::unbounded();
+		let mut file_list: BTreeMap<String, PathBuf> = BTreeMap::new();
 
-			let mut total = 0.;
-			for file in addon_files(src_path, ignore) {
-				if transaction.aborted() {
-					break;
-				}
-
-				let (path, relative_path) = match file {
-					Ok((path, relative_path)) => (path, relative_path.to_lowercase()),
-					Err(path) => {
-						transaction.error("ERR_PATH_IO_ERROR", path.display().to_string());
-						break;
-					}
-				};
-
-				if !whitelist::check(&relative_path) {
-					transaction.data(("ERR_WHITELIST", relative_path));
-					continue;
-				}
-
-				// Paths are lowercased, so two files on a case-sensitive file system can share the same entry
-				let entry = (0, 0, Vec::new().into_boxed_slice());
-				if file_list.insert(relative_path.clone(), entry).is_some() {
-					transaction.error(format!("ERR_DUPLICATE_ENTRIES:{}", relative_path), turbonone!());
-					break;
-				}
-
-				let tx = tx.clone();
-				let transaction = transaction.clone();
-				THREAD_POOL.spawn(move || {
-					if transaction.aborted() {
-						return;
-					}
-
-					let contents = match fs::read(&path) {
-						Ok(contents) => contents,
-						Err(_) => return transaction.error("ERR_PATH_IO_ERROR", path.display().to_string()),
-					};
-
-					let mut crc32 = crc32fast::Hasher::new();
-					crc32.reset();
-					crc32.update(&contents);
-					let crc32 = crc32.finalize();
-
-					// The receiver is gone if writing the GMA failed
-					tx.send((relative_path.into_boxed_str(), contents.into_boxed_slice(), crc32)).ok();
-				});
-
-				total += 1.;
+		for file in addon_files(src_path, ignore) {
+			if transaction.aborted() {
+				break;
 			}
 
-			(rx, total)
-		};
+			let (path, relative_path) = match file {
+				Ok((path, relative_path)) => (path, relative_path.to_lowercase()),
+				Err(path) => {
+					transaction.error("ERR_PATH_IO_ERROR", path.display().to_string());
+					break;
+				}
+			};
 
-		let mut cursor = f.stream_position()?;
-		file_list.iter_mut().enumerate().for_each(|(i, (path, (idx, pos, _)))| {
-			*pos = cursor;
-			*idx = i + 1;
-			cursor += 4 + path.len() as u64 + 1 + 8 + 4; // index + path + null + size + crc32
-		});
+			if !whitelist::check(&relative_path) {
+				transaction.data(("ERR_WHITELIST", relative_path));
+				continue;
+			}
 
-		let mut i_f: f64 = 0.;
-		while let Ok((path, contents, crc32)) = rx.recv() {
-			let (i, cursor, read_contents) = file_list.get_mut(&*path).unwrap();
-
-			*read_contents = contents;
-
-			let contents = &**read_contents;
-
-			f.seek(std::io::SeekFrom::Start(*cursor))?;
-			f.write_u32::<LittleEndian>(*i as u32)?;
-			f.write_all(path.as_bytes())?;
-			f.write_u8(0)?;
-			f.write_i64::<LittleEndian>(contents.len() as i64)?;
-			f.write_u32::<LittleEndian>(crc32)?;
-
-			i_f += 1.;
-			transaction.progress(i_f / total);
+			// Paths are lowercased, so two files on a case-sensitive file system can share the same entry
+			if file_list.insert(relative_path.clone(), path).is_some() {
+				transaction.error(format!("ERR_DUPLICATE_ENTRIES:{}", relative_path), turbonone!());
+				break;
+			}
 		}
 
-		// Either cancelled by the user, or an entry failed and the error has already been sent
+		// The size and the checksum of a file are only known once it has been copied,
+		// so the contents are written first, after the room that the list of entries needs
+		let entries_size: usize = file_list.keys().map(|path| 4 + path.len() + 1 + 8 + 4).sum(); // index + path + null + size + crc32
+		let contents_start = head.len() + entries_size + 4; // the list ends with a null index
+		f.seek(SeekFrom::Start(contents_start as u64))?;
+
+		let mut contents_crc32 = crc32fast::Hasher::new();
+		let mut buf = vec![0; COPY_BUFFER_SIZE];
+		let total = file_list.len() as f64;
+		let file_list: Vec<(String, PathBuf)> = file_list.into_iter().collect();
+		let mut i: u32 = 0;
+		'copy: for batch in file_list.chunks(READ_AHEAD_FILES) {
+			let sources: Vec<_> = THREAD_POOL.install(|| batch.par_iter().map(|(_, path)| read_ahead(path)).collect());
+			for ((relative_path, path), src) in batch.iter().zip(sources) {
+				let Some((size, crc32)) = copy_file(path, src, &mut f, &mut buf, &mut contents_crc32, &transaction)? else {
+					break 'copy;
+				};
+
+				i += 1;
+				head.write_u32::<LittleEndian>(i)?;
+				head.write_nt_string(relative_path)?;
+				head.write_i64::<LittleEndian>(size as i64)?;
+				head.write_u32::<LittleEndian>(crc32)?;
+
+				transaction.progress(i as f64 / total);
+			}
+		}
+
+		// Either cancelled by the user, or a file failed and the error has already been sent
 		if transaction.aborted() {
 			return Err(GMAError::Cancelled);
 		}
 
-		f.seek(std::io::SeekFrom::Start(cursor))?;
-		f.write_u32::<LittleEndian>(0)?;
-
-		for (_, (_, _, contents)) in file_list {
-			f.write_all(&contents)?;
-		}
-
-		let written = f.buffer();
+		head.write_u32::<LittleEndian>(0)?;
+		debug_assert_eq!(head.len(), contents_start);
 
 		let mut crc32 = crc32fast::Hasher::new();
-		crc32.reset();
-		crc32.update(written);
-		let crc32 = crc32.finalize();
+		crc32.update(&head);
+		crc32.combine(&contents_crc32);
+		f.write_u32::<LittleEndian>(crc32.finalize())?;
 
-		f.write_u32::<LittleEndian>(crc32)?;
+		f.seek(SeekFrom::Start(0))?;
+		f.write_all(&head)?;
 
 		// Dropping the writer would ignore the error, and a full disk would publish a truncated GMA
 		f.flush()?;
@@ -212,17 +231,9 @@ mod tests {
 	use super::*;
 	use crate::gma::GMAFilePointers;
 
-	fn pack(name: &str, ignore: &[&str], files: &[&str], transaction: Transaction) -> Result<Vec<String>, GMAError> {
-		let root = std::env::temp_dir().join(format!("gmpublisher_test_{}_{}", std::process::id(), name));
-		let src = root.join("src");
-		for file in files {
-			let path = src.join(file);
-			fs::create_dir_all(path.parent().unwrap()).unwrap();
-			fs::write(path, file).unwrap();
-		}
-
-		let gma = GMAFile {
-			path: root.join("out.gma"),
+	fn gma(path: PathBuf, ignore: &[&str]) -> GMAFile {
+		GMAFile {
+			path,
 			size: 0,
 			id: None,
 			metadata: Some(GMAMetadata::Standard {
@@ -237,8 +248,19 @@ mod tests {
 			extracted_name: String::new(),
 			modified: None,
 			membuffer: None,
-		};
+		}
+	}
 
+	fn pack(name: &str, ignore: &[&str], files: &[&str], transaction: Transaction) -> Result<Vec<String>, GMAError> {
+		let root = std::env::temp_dir().join(format!("gmpublisher_test_{}_{}", std::process::id(), name));
+		let src = root.join("src");
+		for file in files {
+			let path = src.join(file);
+			fs::create_dir_all(path.parent().unwrap()).unwrap();
+			fs::write(path, file).unwrap();
+		}
+
+		let gma = gma(root.join("out.gma"), ignore);
 		let result = gma.create(&src, transaction).and_then(|_| {
 			let mut gma = GMAFile::open(&gma.path)?;
 			gma.entries()?;
@@ -248,6 +270,42 @@ mod tests {
 		});
 		fs::remove_dir_all(root).unwrap();
 		result
+	}
+
+	#[test]
+	fn packed_files_are_intact() {
+		let root = std::env::temp_dir().join(format!("gmpublisher_test_{}_intact", std::process::id()));
+		let files = [
+			("lua/a.lua", b"hello".to_vec()),
+			("lua/empty.lua", vec![]),
+			("sound/z.wav", (0..READ_AHEAD_SIZE + 7).map(|i| (i % 251) as u8).collect()),
+		];
+		let small = (0..READ_AHEAD_FILES).map(|i| (format!("lua/small/{i}.lua"), i.to_string().into_bytes()));
+		let files: Vec<(String, Vec<u8>)> = files.map(|(path, contents)| (path.to_string(), contents)).into_iter().chain(small).collect();
+		for (path, contents) in &files {
+			let path = root.join("src").join(path);
+			fs::create_dir_all(path.parent().unwrap()).unwrap();
+			fs::write(path, contents).unwrap();
+		}
+
+		gma(root.join("out.gma"), &[]).create(root.join("src"), transaction!()).unwrap();
+		let bytes = fs::read(root.join("out.gma")).unwrap();
+		let mut packed = GMAFile::open(root.join("out.gma")).unwrap();
+		packed.entries().unwrap();
+		fs::remove_dir_all(root).unwrap();
+
+		let entries = packed.entries.unwrap();
+		assert_eq!(entries.len(), files.len());
+		for (path, contents) in &files {
+			let entry = &entries[path];
+			let start = (packed.pointers.entries + entry.index) as usize;
+			assert_eq!(&bytes[start..start + entry.size as usize], contents, "{}", path);
+			assert_eq!(entry.crc, crc32fast::hash(contents), "{}", path);
+		}
+
+		// Like gmad, the GMA ends with its own checksum
+		let (gma, crc32) = bytes.split_at(bytes.len() - 4);
+		assert_eq!(crc32, crc32fast::hash(gma).to_le_bytes());
 	}
 
 	#[test]
