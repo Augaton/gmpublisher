@@ -18,10 +18,27 @@ The easiest way to install is by downloading gmpublisher from the [releases page
 
 ### Linux
 
-You can usually use the provided ZIP file from the [releases page](https://github.com/WilliamVenner/gmpublisher/releases).
+Download the package for your distribution from the [releases page](https://github.com/WilliamVenner/gmpublisher/releases), then run the matching command in your download folder. Dependencies are installed automatically.
 
-* **Arch Linux** users can install the application from the AUR via the package [`gmpublisher-bin`](https://aur.archlinux.org/packages/gmpublisher-bin).
-* *Note: Other Linux users may need to install additional dependencies.*
+**Fedora**
+
+```sh
+sudo dnf install ./gmpublisher-*.x86_64.rpm
+```
+
+**Debian 12 or later, Ubuntu 22.04 or later**
+
+```sh
+sudo apt install ./gmpublisher_*_amd64.deb
+```
+
+**Arch Linux**
+
+Install [`gmpublisher-bin`](https://aur.archlinux.org/packages/gmpublisher-bin) from the AUR.
+
+**Other distributions**
+
+Extract the ZIP file and run `gmpublisher`. You need glibc 2.35 or later, GTK 3 and WebKitGTK 4.1 from your distribution.
 
 ## Tutorials
 
@@ -73,9 +90,7 @@ You can usually use the provided ZIP file from the [releases page](https://githu
 
 ## Requirements
 
-Windows, macOS or Linux
-
-Linux users may need to install additional dependencies.
+Windows, macOS or Linux (see [Installation](#-installation) for the supported distributions)
 
 ## Technical Stuff
 
