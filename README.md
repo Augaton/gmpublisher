@@ -32,10 +32,15 @@ The screenshots show version 2.0.0, so some details have changed.
 
 * Publish several addons in a row: they wait for their turn in a queue
 * Write the description of a new addon before publishing it
+* See which addons have changed on your computer since you published them, starting from version 3.3.0
+* Drop a folder on the window to publish it, or GMA files to extract them
 * Ignore files for a single addon, and not only for all of them
 * Get a warning about uncompressed textures, with the space you would save
+* Get a warning when a downloaded addon contains files that the Workshop doesn't allow, such as programs
+* See the size of each folder of an addon
+* Use the app with the keyboard
 * Update an addon from the command line
-* Install from a `.deb` or `.rpm` package, or with `makepkg` on Arch Linux
+* Install from a `.deb` or `.rpm` package, with an AppImage, or with `makepkg` on Arch Linux
 * Use the app in Japanese
 * Many fixes: for example, a full disk no longer publishes a truncated addon
 
@@ -78,7 +83,14 @@ makepkg -si
 
 **Other distributions**
 
-Extract `gmpublisher_linux64.zip` and run `gmpublisher`. You need glibc 2.35 or later, GTK 3 and WebKitGTK 4.1 from your distribution.
+Run the AppImage, which contains what it needs except glibc 2.35 or later:
+
+```sh
+chmod +x gmpublisher_*.AppImage
+./gmpublisher_*.AppImage
+```
+
+You can also extract `gmpublisher_linux64.zip` and run `gmpublisher`, with GTK 3 and WebKitGTK 4.1 from your distribution.
 
 ## Command line
 
@@ -101,7 +113,7 @@ gmpublisher --extract path/to/addon.gma --out path/to/folder
 
 The exit code is 0 if it worked, and 1 or 2 otherwise.
 
-On Windows, use the path to `gmpublisher.exe`. A `.bat` script waits for it to finish, but PowerShell doesn't unless you use `Start-Process -Wait`. On macOS, the program is `gmpublisher.app/Contents/MacOS/gmpublisher`.
+On Windows, use the path to `gmpublisher.exe`. A `.bat` script waits for it to finish, but PowerShell doesn't unless you use `Start-Process -Wait`. On macOS, the program is `gmpublisher.app/Contents/MacOS/gmpublisher`. With the AppImage, use the path to its file.
 
 ## Help
 
