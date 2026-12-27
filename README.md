@@ -34,7 +34,11 @@ sudo apt install ./gmpublisher_*_amd64.deb
 
 **Arch Linux**
 
-Install [`gmpublisher-bin`](https://aur.archlinux.org/packages/gmpublisher-bin) from the AUR.
+Install the dependencies, then extract the ZIP file and run `gmpublisher`:
+
+```sh
+sudo pacman -S --needed webkit2gtk-4.1 gst-plugins-base gst-plugins-good
+```
 
 **Other distributions**
 
