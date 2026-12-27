@@ -776,32 +776,20 @@ pub fn publish(
 }
 
 #[tauri::command]
-pub fn verify_icon(path: PathBuf) -> Result<(String, bool), Transaction> {
-	WorkshopIcon::new(&path, false)
-		.and_then(|icon| {
-			let (prefix, can_upscale) = match icon {
-				WorkshopIcon::Custom { format, width, height, .. } => (
-					format!(
-						"data:image/{};base64,",
-						match format {
-							ImageFormat::Png => "png",
-							ImageFormat::Jpeg => "jpeg",
-							ImageFormat::Gif => "gif",
-							_ => unreachable!(),
-						}
-					),
-					WorkshopIcon::can_upscale(width, height, format),
-				),
-				_ => unreachable!(),
-			};
-			let base64 = base64::encode(std::fs::read(path)?);
-			Ok((prefix + &base64, can_upscale))
-		})
-		.map_err(|error| {
-			let transaction = transaction!();
-			transaction.error(error.to_string(), turbonone!());
-			transaction
-		})
+pub fn verify_icon(path: PathBuf) -> Result<(String, bool), PublishError> {
+	let WorkshopIcon::Custom { format, width, height, .. } = WorkshopIcon::new(&path, false)? else {
+		unreachable!()
+	};
+	let mime = match format {
+		ImageFormat::Png => "png",
+		ImageFormat::Gif => "gif",
+		_ => "jpeg",
+	};
+	let base64 = base64::encode(std::fs::read(path)?);
+	Ok((
+		format!("data:image/{mime};base64,{base64}"),
+		WorkshopIcon::can_upscale(width, height, format),
+	))
 }
 
 #[cfg(test)]

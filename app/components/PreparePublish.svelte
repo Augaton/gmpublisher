@@ -14,7 +14,7 @@
 	import { playSound } from '../sounds';
 	import FileBrowser from './FileBrowser.svelte';
 	import { writable } from 'svelte/store';
-	import { Transaction } from '../transactions';
+	import { taskError, Transaction } from '../transactions';
 	import filesize from 'filesize';
 	import Loading from './Loading.svelte';
 	import { translateError } from '../i18n';
@@ -71,13 +71,16 @@
 
 		}).then(path => {
 			if (path) {
-				invoke('verify_icon', { path }).then(([base64, can_upscale]) => {
-					canUpscale = can_upscale;
-					gmaIconPath = path;
-					gmaIconBase64 = base64;
-				}, transactionId => new Transaction(transactionId, () => ''));
+				chooseIcon(path);
 			}
 		});
+	}
+	function chooseIcon(path) {
+		invoke('verify_icon', { path }).then(([base64, can_upscale]) => {
+			canUpscale = can_upscale;
+			gmaIconPath = path;
+			gmaIconBase64 = base64;
+		}, taskError);
 	}
 	function removeIcon() {
 		gmaIconPath = null;

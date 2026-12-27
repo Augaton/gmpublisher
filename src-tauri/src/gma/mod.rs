@@ -17,7 +17,7 @@ use crate::{game_addons::GameAddons, main_thread_forbidden, ArcBytes};
 
 const GMA_HEADER: &[u8; 4] = b"GMAD";
 
-#[derive(Debug, Clone, Serialize, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum GMAError {
 	IOError,
 	FormatError,
@@ -37,6 +37,11 @@ impl Display for GMAError {
 			LZMA => write!(f, "ERR_LZMA"),
 			Cancelled => write!(f, "ERR_CANCELLED"),
 		}
+	}
+}
+impl Serialize for GMAError {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(self)
 	}
 }
 impl From<std::io::Error> for GMAError {

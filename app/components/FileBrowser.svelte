@@ -6,10 +6,12 @@
 	import Icon from './Icon.svelte';
 	import { afterUpdate, onDestroy } from 'svelte';
 	import Dead from './Dead.svelte';
+	import Loading from './Loading.svelte';
 	import * as dialog from '@tauri-apps/plugin-dialog';
 
 	export let browsePath;
 	export let entriesList = null;
+	export let loading = false;
 	export let openEntry;
 	export let open;
 	export let size;
@@ -171,6 +173,8 @@
 					<div>{$_('file_browser_select')}</div>
 				</div>
 			</div>
+		{:else if loading}
+			<div id="no-files"><Loading size="2rem"/></div>
 		{:else if total_files === 0}
 			<div id="no-files">
 				<div>

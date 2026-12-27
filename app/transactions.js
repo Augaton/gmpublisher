@@ -27,6 +27,10 @@ export function taskMessage(msg) {
 	pushTask(null, msg);
 }
 
+export function taskError(error) {
+	new Transaction(-1, () => '').setError(error);
+}
+
 let orphanQueue = [];
 let orphanedTransactions = {};
 function checkOrphanQueue(transaction, id) {
