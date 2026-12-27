@@ -16,6 +16,7 @@
 	export let onClick = null;
 	export let previewing = false;
 	export let fallbackName = null;
+	export let unpublishedChanges = false;
 
 	let workshop = workshopData;
 	let installed = installedData;
@@ -103,6 +104,9 @@
 			</div>
 			<div id="title">{$_('publish_new')}</div>
 		{:else}
+			{#if unpublishedChanges}
+				<div id="unpublished"><Icon name="CloudUpload" size=".9rem"/>{$_('unpublished_changes')}</div>
+			{/if}
 			{#await workshop}
 				<div id="preview" class="dead"><Loading size="2rem"/></div>
 			{:then workshop}
@@ -178,6 +182,26 @@
 	}
 	main #subscriptions img {
 		margin-right: .1rem;
+	}
+	main #card {
+		position: relative;
+	}
+	/* Over the top of the image, so that the cards stay aligned */
+	main #unpublished {
+		position: absolute;
+		left: .8rem;
+		right: .8rem;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: .4rem;
+		margin-top: .8rem;
+		padding: .35rem .5rem;
+		background-color: #ffc857;
+		color: #000;
+		font-size: .8em;
+		font-weight: bold;
 	}
 	main #preview {
 		position: relative;

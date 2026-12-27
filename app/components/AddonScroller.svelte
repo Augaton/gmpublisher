@@ -9,6 +9,9 @@
 	export let onClick = null;
 	export let onNewAddonClick = null;
 
+	// The ids of the addons with changes that aren't published
+	export let unpublished = [];
+
 	// If provided, addons are shown one page at a time with page buttons instead of infinite scrolling
 	export let getPage = null;
 	let currentPage = 1;
@@ -66,7 +69,7 @@
 		<div id="grid">
 			<Addon newAddon={true} onClick={onNewAddonClick}/>
 			{#each addons as addon (addon)}
-				<Addon {onClick} workshopData={addon.workshop ? Promise.resolve(addon.workshop) : null} installedData={addon.installed ? Promise.resolve(addon.installed) : null}/>
+				<Addon {onClick} unpublishedChanges={unpublished.includes(addon.workshop?.id)} workshopData={addon.workshop ? Promise.resolve(addon.workshop) : null} installedData={addon.installed ? Promise.resolve(addon.installed) : null}/>
 			{/each}
 			{#await firstPage}
 				<Loading size="2rem"/>

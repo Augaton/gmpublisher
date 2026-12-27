@@ -86,7 +86,7 @@ impl From<std::io::Error> for PublishError {
 	}
 }
 
-use super::{wait_answer, Steam, ANSWER_TIMEOUT};
+use super::{unpublished, wait_answer, Steam, ANSWER_TIMEOUT};
 
 /// Steam can say that it isn't handling an upload just before it starts or finishes it.
 /// After this long, it has lost it, for example because it was closed.
@@ -609,6 +609,7 @@ impl Publication {
 			membuffer: None,
 		};
 		gma.create(&self.content_path, transaction.clone())?;
+		let contents = unpublished::gma_contents_checksum(&gma.path)?;
 
 		let path = ContentPath::new(content_dir)?;
 
@@ -630,6 +631,7 @@ impl Publication {
 				},
 				transaction,
 			)?;
+			unpublished::published(id, contents);
 			return Ok((id, legal_agreement));
 		}
 
@@ -645,7 +647,10 @@ impl Publication {
 			transaction,
 		);
 		match (id, result) {
-			(Some(id), Ok(legal_agreement)) => Ok((id, legal_agreement)),
+			(Some(id), Ok(legal_agreement)) => {
+				unpublished::published(id, contents);
+				Ok((id, legal_agreement))
+			}
 			(id, result) => {
 				let error = result.err().unwrap_or(PublishError::SteamError(SteamError::Generic));
 				// After a timeout the upload may still have succeeded, so the item isn't deleted
