@@ -9,7 +9,6 @@ use std::{
 	fs::{self, File},
 	io::{self, BufWriter, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
-	time::SystemTime,
 };
 
 use path_slash::PathExt;
@@ -25,8 +24,9 @@ lazy_static! {
 	static ref THREAD_POOL: ThreadPool = thread_pool!();
 }
 
-/// How many files are read in parallel before being written, and how much of each: this is what limits the memory used
-const READ_AHEAD_FILES: usize = 64;
+/// How many files are read in parallel, and how much of each. A batch is read while the previous one is written,
+/// so this limits the memory used to two batches.
+const READ_AHEAD_FILES: usize = 32;
 const READ_AHEAD_SIZE: u64 = 1024 * 1024;
 const COPY_BUFFER_SIZE: usize = 256 * 1024;
 
@@ -36,6 +36,10 @@ fn read_ahead(path: &Path) -> io::Result<impl Read> {
 	let mut start = Vec::new();
 	(&src).take(READ_AHEAD_SIZE).read_to_end(&mut start)?;
 	Ok(Cursor::new(start).chain(src))
+}
+
+fn read_batch(batch: &[(String, PathBuf)]) -> Vec<io::Result<impl Read>> {
+	batch.par_iter().map(|(_, path)| read_ahead(path)).collect()
 }
 
 /// Appends a file to the GMA, and returns its size and its checksum. `contents_crc32` is the checksum of all the files.
@@ -124,10 +128,8 @@ impl GMAFile {
 		head.write_u64::<LittleEndian>(0)?;
 
 		// timestamp [unused]
-		head.write_u64::<LittleEndian>(match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-			Ok(unix) => unix.as_secs(),
-			Err(_) => 0,
-		})?;
+		// Without the current time, an addon that hasn't changed gives the same GMA, and Steam has nothing new to upload
+		head.write_u64::<LittleEndian>(0)?;
 
 		// required content [unused]
 		head.write_u8(0)?;
@@ -186,21 +188,32 @@ impl GMAFile {
 		let total = file_list.len() as f64;
 		let file_list: Vec<(String, PathBuf)> = file_list.into_iter().collect();
 		let mut i: u32 = 0;
-		'copy: for batch in file_list.chunks(READ_AHEAD_FILES) {
-			let sources: Vec<_> = THREAD_POOL.install(|| batch.par_iter().map(|(_, path)| read_ahead(path)).collect());
-			for ((relative_path, path), src) in batch.iter().zip(sources) {
-				let Some((size, crc32)) = copy_file(path, src, &mut f, &mut buf, &mut contents_crc32, &transaction)? else {
-					break 'copy;
-				};
+		let mut batches = file_list.chunks(READ_AHEAD_FILES);
+		let mut batch = batches.next().unwrap_or_default();
+		let mut sources = THREAD_POOL.install(|| read_batch(batch));
+		while !batch.is_empty() && !transaction.aborted() {
+			let next_batch = batches.next().unwrap_or_default();
+			let mut next_sources = Vec::new();
+			THREAD_POOL.in_place_scope(|scope| {
+				scope.spawn(|_| next_sources = read_batch(next_batch));
 
-				i += 1;
-				head.write_u32::<LittleEndian>(i)?;
-				head.write_nt_string(relative_path)?;
-				head.write_i64::<LittleEndian>(size as i64)?;
-				head.write_u32::<LittleEndian>(crc32)?;
+				for ((relative_path, path), src) in batch.iter().zip(sources) {
+					let Some((size, crc32)) = copy_file(path, src, &mut f, &mut buf, &mut contents_crc32, &transaction)? else {
+						break;
+					};
 
-				transaction.progress(i as f64 / total);
-			}
+					i += 1;
+					head.write_u32::<LittleEndian>(i)?;
+					head.write_nt_string(relative_path)?;
+					head.write_i64::<LittleEndian>(size as i64)?;
+					head.write_u32::<LittleEndian>(crc32)?;
+
+					transaction.progress(i as f64 / total);
+				}
+				Ok::<_, GMAError>(())
+			})?;
+			batch = next_batch;
+			sources = next_sources;
 		}
 
 		// Either cancelled by the user, or a file failed and the error has already been sent
@@ -280,7 +293,7 @@ mod tests {
 			("lua/empty.lua", vec![]),
 			("sound/z.wav", (0..READ_AHEAD_SIZE + 7).map(|i| (i % 251) as u8).collect()),
 		];
-		let small = (0..READ_AHEAD_FILES).map(|i| (format!("lua/small/{i}.lua"), i.to_string().into_bytes()));
+		let small = (0..READ_AHEAD_FILES * 2).map(|i| (format!("lua/small/{i}.lua"), i.to_string().into_bytes()));
 		let files: Vec<(String, Vec<u8>)> = files.map(|(path, contents)| (path.to_string(), contents)).into_iter().chain(small).collect();
 		for (path, contents) in &files {
 			let path = root.join("src").join(path);
@@ -303,9 +316,42 @@ mod tests {
 			assert_eq!(entry.crc, crc32fast::hash(contents), "{}", path);
 		}
 
+		// The time of packing would make every GMA different
+		assert_eq!(bytes[13..21], [0; 8]);
+
 		// Like gmad, the GMA ends with its own checksum
 		let (gma, crc32) = bytes.split_at(bytes.len() - 4);
 		assert_eq!(crc32, crc32fast::hash(gma).to_le_bytes());
+	}
+
+	/// Measures how long an addon takes to pack:
+	/// `BENCH_ADDON=/path/to/addon cargo test --release bench_packing -- --ignored --nocapture`
+	///
+	/// Only the first run reads the disk, and only if the files aren't already in the cache of the system.
+	#[test]
+	#[ignore = "needs an addon"]
+	fn bench_packing() {
+		let addon = PathBuf::from(std::env::var_os("BENCH_ADDON").expect("Set BENCH_ADDON to the directory of an addon"));
+		let root = std::env::temp_dir().join(format!("gmpublisher_test_{}_bench", std::process::id()));
+		fs::create_dir_all(&root).unwrap();
+		let gma = gma(root.join("out.gma"), &[]);
+		whitelist::check(""); // downloads the whitelist, which the app does when it starts
+		let runs: Vec<_> = (0..6)
+			.map(|_| {
+				let transaction = transaction!();
+				let started = std::time::Instant::now();
+				let result = gma.create(&addon, transaction.clone()).map(|_| started.elapsed());
+				transaction.cancel(); // or dropping it reports an error
+				result
+			})
+			.collect();
+		let size = fs::metadata(&gma.path).map(|metadata| metadata.len());
+		fs::remove_dir_all(&root).unwrap();
+
+		std::println!("{} MB", size.unwrap() / 1_000_000);
+		for (i, run) in runs.into_iter().enumerate() {
+			std::println!("run {}: {:.2?}", i + 1, run.unwrap());
+		}
 	}
 
 	#[test]
