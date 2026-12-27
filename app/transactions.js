@@ -217,25 +217,14 @@ transactionEvent('Data', ([ transaction, data ]) => {
 invoke('websocket').then(port => {
 	const decoder = new TextDecoder('utf-8');
 	const read_nt_string = (byteOffset, view, json) => {
-		let i = byteOffset;
+		let start = byteOffset;
 		if (json) {
-			if (view.getUint8(i++) === 0) return [null, i];
+			if (view.getUint8(start++) === 0) return [null, start];
 		}
-		const buffer = [];
-		for (i; i < view.byteLength; i++) {
-			const byte = view.getUint8(i);
-			if (byte === 0) {
-				i++;
-				break;
-			} else {
-				buffer.push(byte);
-			}
-		}
-		if (json) {
-			return [JSON.parse(decoder.decode(new Uint8Array(buffer))), i];
-		} else {
-			return [decoder.decode(new Uint8Array(buffer)), i];
-		}
+		const bytes = new Uint8Array(view.buffer);
+		const end = bytes.indexOf(0, start);
+		const str = decoder.decode(bytes.subarray(start, end));
+		return [json ? JSON.parse(str) : str, end + 1];
 	};
 	const read_json = (byteOffset, view) => {
 		return read_nt_string(byteOffset, view, true);
