@@ -139,9 +139,9 @@ impl WorkshopIcon {
 	}
 }
 impl WorkshopIcon {
-	/// The path of the image to upload. An image that doesn't exist as is on the disk is written to `dir`.
+	/// Writes the icon where Steam can read it, which isn't always the case of the original file
 	fn into_path(self, dir: &Path) -> Result<PathBuf, PublishError> {
-		Ok(match self {
+		match self {
 			WorkshopIcon::Custom {
 				path,
 				image,
@@ -150,30 +150,28 @@ impl WorkshopIcon {
 				upscale,
 				format,
 			} => {
-				if upscale && WorkshopIcon::can_upscale(width, height, format) {
-					let format_extension = match format {
-						ImageFormat::Png => "png",
-						ImageFormat::Jpeg => "jpg",
-						_ => unreachable!(),
-					};
+				let staged = dir.join(match format {
+					ImageFormat::Png => "icon.png",
+					ImageFormat::Gif => "icon.gif",
+					_ => "icon.jpg",
+				});
 
-					let temp_img = dir.join(format!("gmpublisher_upscaled_icon.{}", format_extension));
-
+				let upscaled = upscale && WorkshopIcon::can_upscale(width, height, format) && {
 					let image = image.resize_exact(512, 512, image::imageops::FilterType::CatmullRom);
-					match image.save_with_format(&temp_img, format) {
-						Ok(_) => temp_img,
-						Err(_) => path,
-					}
-				} else {
-					path
+					image.save_with_format(&staged, format).is_ok()
+				};
+				if !upscaled {
+					std::fs::write(&staged, std::fs::read(path)?)?;
 				}
+
+				Ok(staged)
 			}
 			WorkshopIcon::Default => {
-				let path = dir.join("gmpublisher_default_icon.png");
-				std::fs::write(&path, WORKSHOP_DEFAULT_ICON)?;
-				path
+				let staged = dir.join("icon.png");
+				std::fs::write(&staged, WORKSHOP_DEFAULT_ICON)?;
+				Ok(staged)
 			}
-		})
+		}
 	}
 }
 impl WorkshopIcon {
@@ -210,11 +208,25 @@ impl WorkshopIcon {
 /// The directory where an upload is prepared. It is deleted once publishing is over, whatever the outcome.
 struct StagingDir(PathBuf);
 impl StagingDir {
-	/// Each task has its own, as a cancelled one may still be packing
+	/// Each task has its own, as a cancelled one may still be packing. The command line can also run at the same time as the app.
 	fn new(transaction: &Transaction) -> Result<StagingDir, PublishError> {
-		let path = app_data!().staging_dir().join(format!("gmpublisher_publishing_{}", transaction.id));
-		std::fs::create_dir_all(&path)?;
-		Ok(StagingDir(path))
+		let name = format!("gmpublisher_publishing_{}_{}", std::process::id(), transaction.id);
+		StagingDir::create(&app_data!().staging_dirs(), &name)
+	}
+
+	/// Uses the first directory that is writable
+	fn create(dirs: &[PathBuf], name: &str) -> Result<StagingDir, PublishError> {
+		for dir in dirs {
+			let path = dir.join(name);
+			std::fs::remove_dir_all(&path).ok(); // left behind by a crash
+			match std::fs::create_dir_all(&path) {
+				Ok(()) => return Ok(StagingDir(path)),
+				Err(error) => {
+					eprintln!("Failed to create {}: {}", path.display(), error);
+				}
+			}
+		}
+		Err(PublishError::IOError)
 	}
 }
 impl Drop for StagingDir {
@@ -545,10 +557,17 @@ pub fn publish(
 
 		transaction.status("PUBLISH_PACKING");
 
+		// Apart from the icon, which isn't part of the content
+		let content_dir = staging.0.join("content");
+		if let Err(error) = std::fs::create_dir(&content_dir) {
+			transaction.error(PublishError::from(error).to_string(), turbonone!());
+			return;
+		}
+
 		{
 			let gma = GMAFile {
 				// TODO convert to GMAFile::new()
-				path: staging.0.join("gmpublisher.gma"),
+				path: content_dir.join("gmpublisher.gma"),
 				size: 0,
 				id: None,
 				metadata: Some(GMAMetadata::Standard {
@@ -573,7 +592,7 @@ pub fn publish(
 			}
 		}
 
-		let content_path = match ContentPath::new(staging.0.clone()) {
+		let content_path = match ContentPath::new(content_dir) {
 			Ok(content_path) => content_path,
 			Err(error) => {
 				transaction.error(error.to_string(), turbonone!());
@@ -678,6 +697,36 @@ pub fn verify_icon(path: PathBuf) -> Result<(String, bool), Transaction> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn test_dir(name: &str) -> PathBuf {
+		let dir = std::env::temp_dir().join(format!("gmpublisher_test_{}_{}", name, std::process::id()));
+		std::fs::remove_dir_all(&dir).ok();
+		std::fs::create_dir_all(&dir).unwrap();
+		dir
+	}
+
+	#[test]
+	fn staging_falls_back_and_cleans_up() {
+		let root = test_dir("staging");
+		std::fs::write(root.join("not_a_dir"), "").unwrap();
+
+		let staging = StagingDir::create(&[root.join("not_a_dir"), root.join("new")], "task").ok().unwrap();
+		assert_eq!(staging.0, root.join("new/task"));
+
+		let icon = WorkshopIcon::Default.into_path(&staging.0).ok().unwrap();
+		assert_eq!(std::fs::read(&icon).unwrap(), WORKSHOP_DEFAULT_ICON);
+
+		// The original may be out of reach for Steam
+		let custom = root.join("custom.png");
+		std::fs::write(&custom, WORKSHOP_DEFAULT_ICON).unwrap();
+		let staged = WorkshopIcon::new(&custom, false).and_then(|icon| icon.into_path(&staging.0)).ok().unwrap();
+		assert_eq!(staged, staging.0.join("icon.png"));
+
+		drop(staging);
+		assert!(!root.join("new/task").exists());
+		assert!(StagingDir::create(&[root.join("not_a_dir")], "task").is_err());
+		std::fs::remove_dir_all(root).unwrap();
+	}
 
 	#[test]
 	fn unwritable_default_icon_is_an_error() {

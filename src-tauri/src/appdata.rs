@@ -287,8 +287,9 @@ impl AppData {
 			println!("Located!");
 			Some(gmod)
 		} else {
-			println!("Failed.");
-			None
+			// A sandboxed Steam gives a path that only exists in its sandbox
+			println!("Failed, parsing Steam library folders...");
+			steamlocate::SteamDir::locate().and_then(|mut steam_dir| steam_dir.app(&GMOD_APP_ID.0).map(|steam_app| steam_app.path.to_owned()))
 		}
 	}
 
@@ -303,16 +304,20 @@ impl AppData {
 		RwLockCow::Borrowed(&*TEMP_DIR)
 	}
 
-	/// Where uploads are prepared. It is the temp directory, unless it's the default one on Linux:
+	/// Where uploads can be prepared, by order of preference. It is the temp directory, unless it's the default one on Linux:
 	/// Steam reads the files itself, and has its own /tmp when it is sandboxed, as on NixOS.
-	pub fn staging_dir(&self) -> PathBuf {
-		let temp_dir = self.temp_dir();
-		if cfg!(target_os = "linux") && matches!(temp_dir, RwLockCow::Borrowed(_)) {
-			if let Some(cache_dir) = dirs_next::cache_dir() {
-				return cache_dir.join("gmpublisher");
-			}
+	/// With Flatpak it can't read the cache directory either, but it can always read its own games.
+	pub fn staging_dirs(&self) -> Vec<PathBuf> {
+		let (temp_dir, is_default) = {
+			let temp_dir = self.temp_dir();
+			(temp_dir.to_owned(), matches!(temp_dir, RwLockCow::Borrowed(_)))
+		};
+		if !cfg!(target_os = "linux") || !is_default {
+			return vec![temp_dir];
 		}
-		temp_dir.to_owned()
+
+		let cache_dir = dirs_next::cache_dir().map(|cache_dir| cache_dir.join("gmpublisher"));
+		self.gmod_dir().into_iter().chain(cache_dir).chain([temp_dir]).collect()
 	}
 
 	pub fn user_data_dir(&self) -> RwLockCow<'_, PathBuf> {
