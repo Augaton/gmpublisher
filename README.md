@@ -1,4 +1,4 @@
-<h1 align="center"><a href="https://github.com/WilliamVenner/gmpublisher/releases">Download</a></h1>
+<h1 align="center"><a href="https://github.com/Augaton/gmpublisher/releases">Download</a></h1>
 
 <p align="center"><!--<img src="https://user-images.githubusercontent.com/14863743/115953578-41e5a580-a4e4-11eb-84d9-45b296f9e18d.png" alt="Logo"/><br/><br/>--><img src="https://github.com/WilliamVenner/gmpublisher/assets/14863743/8c514124-7f63-4d20-b6c6-25989c9bf528"/></p>
 
@@ -6,7 +6,7 @@
 
 A powerful and feature-packed Workshop publisher for Garry's Mod is finally here!
 
-[Click for downloads](https://github.com/WilliamVenner/gmpublisher/releases)
+[Click for downloads](https://github.com/Augaton/gmpublisher/releases)
 
 ###### Are you a developer? You may also like my [VSCode GLua Enhanced](https://github.com/WilliamVenner/vscode-glua-enhanced) extension!
 
@@ -14,11 +14,11 @@ A powerful and feature-packed Workshop publisher for Garry's Mod is finally here
 
 ### Windows and macOS
 
-The easiest way to install is by downloading gmpublisher from the [releases page](https://github.com/WilliamVenner/gmpublisher/releases).
+The easiest way to install is by downloading gmpublisher from the [releases page](https://github.com/Augaton/gmpublisher/releases).
 
 ### Linux
 
-Download the package for your distribution from the [releases page](https://github.com/WilliamVenner/gmpublisher/releases), then run the matching command in your download folder. Dependencies are installed automatically.
+Download the package for your distribution from the [releases page](https://github.com/Augaton/gmpublisher/releases), then run the matching command in your download folder. Dependencies are installed automatically.
 
 **Fedora**
 
