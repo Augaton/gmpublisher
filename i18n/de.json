@@ -231,6 +231,8 @@
 	"ignored_for_convenience": "Dieses Dateimuster wird der Einfachheit halber standardmäßig ignoriert.",
 	"ignored_for_this_addon": "Dieses Dateimuster wird nur für dieses Addon ignoriert.",
 	"this_addon_only": "Nur für dieses Addon",
+	"uncompressed_textures": "Unkomprimierte Texturen: {n} (etwa {size} Ersparnis möglich)",
+	"uncompressed_textures_hint": "Speichere sie als DXT1 oder, falls sie transparent sind, als DXT5. Normal Maps können an Qualität verlieren, prüfe sie daher im Spiel.",
 	"file_browser": "Dateibrowser",
 	"file_browser_select": "Datei hier ablegen oder zum Durchsuchen klicken",
 	"no_files_found": "Keine Dateien gefunden",

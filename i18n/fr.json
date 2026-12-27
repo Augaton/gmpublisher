@@ -231,6 +231,8 @@
 	"ignored_for_convenience": "Ce modèle de fichier est ignoré par défaut pour votre confort.",
 	"ignored_for_this_addon": "Ce modèle de fichier n'est ignoré que pour cet addon.",
 	"this_addon_only": "Cet addon uniquement",
+	"uncompressed_textures": "Textures non compressées : {n} (environ {size} à gagner)",
+	"uncompressed_textures_hint": "Enregistrez-les en DXT1, ou en DXT5 si elles ont de la transparence. Les normal maps peuvent perdre en qualité : vérifiez-les en jeu.",
 	"file_browser": "Explorateur de fichiers",
 	"file_browser_select": "Déposez un fichier ici ou cliquez pour parcourir",
 	"no_files_found": "Aucun fichier trouvé",
