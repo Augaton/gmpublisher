@@ -3,7 +3,7 @@
 	import { tippyFollow } from '../tippy.js';
 	import { _ } from 'svelte-i18n';
 	import { translateError } from '../i18n';
-	import { taskHeight, tasks } from '../transactions.js';
+	import { describeUnexpectedFiles, taskHeight, tasks } from '../transactions.js';
 	import { onDestroy, onMount } from "svelte";
 	import Loading from './Loading.svelte';
 
@@ -43,7 +43,7 @@
 	function finish() {
 		if (finished || expired) return;
 		finished = true;
-		timeout = setTimeout(expire, 2500);
+		timeout = setTimeout(expire, transaction?.unexpectedFiles ? 10000 : 2500);
 	}
 
 	function cancel() {
@@ -100,6 +100,8 @@
 				{translateError(...error)}
 			{:else if cancelled}
 				{$_('cancelled')}
+			{:else if finished && transaction?.unexpectedFiles}
+				{describeUnexpectedFiles(transaction)}
 			{:else if finished && transaction}
 				{$_('done')}
 			{:else}

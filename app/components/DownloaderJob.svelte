@@ -6,6 +6,7 @@
 	import filesize from 'filesize';
 	import { tippyFollow } from '../tippy';
 	import { translateError } from '../i18n';
+	import { describeUnexpectedFiles } from '../transactions';
 	import { JOB_TYPE_EXTRACT } from '../pages/Downloader.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 
@@ -69,6 +70,9 @@
 		{:else}
 			{job.fileName ?? '¯\\_(ツ)_/¯'}
 		{/if}
+		{#if job.transaction.unexpectedFiles}
+			<span class="unexpected" use:tippyFollow={[describeUnexpectedFiles(job.transaction), ...job.transaction.unexpectedFiles.slice(0, 10)].join('\n')}><Icon name="TriangleAlert" size="1rem"/></span>
+		{/if}
 	</td>
 	<td class="speed">
 		{#if !job.transaction.finished && !job.transaction.error && job.transaction.progress > 0 && job.transaction.progress < 100 && !!job.size && job.transaction.status !== 'decompressing'}
@@ -106,6 +110,11 @@
 </tr>
 
 <style>
+	.unexpected {
+		margin-left: .4rem;
+		vertical-align: middle;
+		color: #ffc857;
+	}
 	tr {
 		font-size: .9em;
 		text-align: left;

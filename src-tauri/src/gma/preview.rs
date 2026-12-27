@@ -41,7 +41,7 @@ pub fn extract_preview_entry(gma_path: PathBuf, entry_path: String) -> Option<u3
 
 		let gma_ref = gma.clone();
 		rayon::spawn(move || {
-			ignore! { gma_ref.extract_entry(entry_path, &transaction, true) };
+			gma_ref.extract_entry(entry_path, &transaction, true).ok();
 		});
 
 		Some(id)
@@ -65,7 +65,7 @@ pub fn extract_preview_gma(gma_path: PathBuf, dest: ExtractDestination) -> Optio
 
 		let gma_ref = gma.clone();
 		rayon::spawn(move || {
-			ignore! { gma_ref.extract(dest, &transaction, true, true) };
+			gma_ref.extract(dest, &transaction, true).ok();
 		});
 
 		Some(id)

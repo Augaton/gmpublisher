@@ -688,9 +688,8 @@ where
 
 		match publication(&transaction) {
 			Ok(()) => transaction.finished(turbonone!()),
-			// Unless it was cancelled, or packing has already reported the error
-			Err(error) if !transaction.aborted() => transaction.error(error.to_string(), turbonone!()),
-			Err(_) => {}
+			// Does nothing if it was cancelled, or if packing has already reported the error
+			Err(error) => transaction.error(error.to_string(), turbonone!()),
 		}
 	});
 

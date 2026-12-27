@@ -139,6 +139,10 @@ class Transaction {
 	}
 
 	setData(data) {
+		if (data?.unexpectedFiles) {
+			this.unexpectedFiles = data.unexpectedFiles;
+			return this;
+		}
 		this.emit({ stream: true, data });
 		return this;
 	};
@@ -195,4 +199,4 @@ function describeUnexpectedFiles({ unexpectedFiles }) {
 	return get(_)('unexpected_files', { values: { n: unexpectedFiles.length, file: unexpectedFiles[0] } });
 }
 
-export { Transaction, tasks, taskHeight, tasksMax }
+export { Transaction, describeUnexpectedFiles, tasks, taskHeight, tasksMax }
