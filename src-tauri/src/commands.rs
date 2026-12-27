@@ -47,8 +47,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
 		crate::steam::publishing::publish_icon,
 		crate::steam::subscriptions::browse_subscribed_addons,
 		crate::addon_size_analyzer::addon_size_analyzer,
-		crate::content_generator::get_content_generator_manifests,
-		crate::content_generator::update_content_generator_manifest,
 		crate::gma::preview::preview_gma,
 		crate::gma::preview::extract_preview_entry,
 		crate::gma::preview::extract_preview_gma,
