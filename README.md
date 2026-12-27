@@ -104,6 +104,8 @@ On Windows, use the path to `gmpublisher.exe`. A `.bat` script waits for it to f
 
 ![](https://user-images.githubusercontent.com/14863743/123729280-9dd5fd00-d88c-11eb-8aee-0360615d4d57.png) Dutch
 
+🇯🇵 Japanese
+
 ![](https://github.com/WilliamVenner/gmpublisher/assets/14863743/31a1a199-1427-483c-bf6c-140116e3f445) Korean
 
 ![](https://github.com/Blueberryy/gmpublisher/assets/36592509/319e7681-46c4-4a79-9fdc-99db49bd2ccb) Ukrainian
