@@ -265,6 +265,27 @@ impl GameAddons {
 		}
 	}
 
+	fn discovered(&self) -> bool {
+		matches!(self.discovered.load(Ordering::Acquire).into(), Discovered::Yes)
+	}
+
+	/// Garry's Mod can sometimes only be located through Steam. If it was started after gmpublisher,
+	/// the addons couldn't be discovered then, so try again.
+	pub fn steam_found(&self) {
+		if self.discovered() {
+			return;
+		}
+
+		self.discover_addons(); // may wait for a discovery that has started without Steam
+		if !self.discovered() {
+			self.discover_addons();
+		}
+
+		if self.discovered() {
+			webview_emit!("InstalledAddonsRefreshed");
+		}
+	}
+
 	pub fn from_path<P: AsRef<Path>>(&self, path: P) -> Option<Arc<Addon>> {
 		self.discover_addons();
 		self.paths.read().get(path.as_ref()).cloned()

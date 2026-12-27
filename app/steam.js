@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event';
+import { writable } from 'svelte/store';
 import { Transaction } from './transactions';
 
 class DeferredPromise {
@@ -221,8 +222,11 @@ function getFileTypeInfo(path) {
 
 const steam = new Steam();
 
+// Changes when the installed addons have been discovered again
+const installedAddonsVersion = writable(0);
 listen('InstalledAddonsRefreshed', () => {
 	steam.InstalledAddons = [];
+	installedAddonsVersion.update(version => version + 1);
 });
 
 invoke('workshop_item_channel').then(transaction_id => {
@@ -234,4 +238,4 @@ invoke('workshop_item_channel').then(transaction_id => {
 	});
 });
 
-export { steam as Steam, getFileTypeInfo, trimPath }
+export { steam as Steam, installedAddonsVersion, getFileTypeInfo, trimPath }

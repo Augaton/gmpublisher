@@ -167,9 +167,12 @@ impl Steam {
 		if app_data!().settings.read().gmod.is_none() {
 			app_data!().send();
 		}
+
+		std::thread::spawn(|| game_addons!().steam_found());
 	}
 
 	pub fn connect() {
+		let mut last_error = String::new();
 		loop {
 			let connection = Client::init_app(4000);
 
@@ -180,6 +183,15 @@ impl Steam {
 				std::env::remove_var("SteamAppId");
 				std::env::remove_var("SteamGameId");
 			}
+
+			let connection = connection.map_err(|err| {
+				// Tried several times per second, so only log what changes
+				let error = format!("{:?}", err);
+				if error != last_error {
+					eprintln!("[Steam] Failed to connect, trying again until it works: {}", error);
+					last_error = error;
+				}
+			});
 
 			if let Ok(connection) = connection {
 				println!("[Steam] Client initialized");
