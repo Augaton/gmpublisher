@@ -151,7 +151,12 @@ impl TransactionInner {
 
 	pub fn error<S: Into<String>, D: Serialize + Send + 'static>(&self, msg: S, data: D) {
 		self.abort();
-		self.emit(TransactionMessage::Error(self.id, msg.into(), json!(data)));
+
+		let (msg, data) = (msg.into(), json!(data));
+		if !*crate::cli::CLI_MODE {
+			eprintln!("Task {} failed: {} {}", self.id, msg, data);
+		}
+		self.emit(TransactionMessage::Error(self.id, msg, data));
 	}
 
 	pub fn finished<D: Serialize + Send + 'static>(&self, data: D) {
