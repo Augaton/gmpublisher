@@ -13,6 +13,18 @@ use tungstenite::{
 
 const CANCEL_TRANSACTION: &[u8] = &[123];
 
+/// Where Tauri serves the interface from
+const APP_ORIGIN: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+const DEV_ORIGIN: &str = "http://localhost:1420"; // devUrl in tauri.conf.json
+
+/// Whether a connection comes from the window of the app.
+/// Any website open in a browser can connect to a local port, but it can't choose the origin that the browser sends.
+fn is_from_app(req: &Request) -> bool {
+	req.headers()
+		.get("Origin")
+		.is_some_and(|origin| origin == APP_ORIGIN || (tauri::is_dev() && origin == DEV_ORIGIN))
+}
+
 pub enum TransactionMessage {
 	Finished(u32, serde_json::Value),
 	Error(u32, String, serde_json::Value),
@@ -95,6 +107,16 @@ impl TransactionServer {
 
 	fn accept(listener: TcpListener, rx: Receiver<TransactionMessage>) {
 		let negotiate = |req: &Request, mut resp: Response| -> Result<Response, ErrorResponse> {
+			let refuse = |status| {
+				let mut err = ErrorResponse::new(None);
+				*err.status_mut() = status;
+				Err(err)
+			};
+
+			if !is_from_app(req) {
+				return refuse(StatusCode::FORBIDDEN);
+			}
+
 			let supported = req
 				.headers()
 				.get_all("Sec-WebSocket-Protocol")
@@ -107,9 +129,7 @@ impl TransactionServer {
 					.insert("Sec-WebSocket-Protocol", HeaderValue::from_static("gmpublisher"));
 				Ok(resp)
 			} else {
-				let mut err = ErrorResponse::new(None);
-				*err.status_mut() = StatusCode::BAD_REQUEST;
-				Err(err)
+				refuse(StatusCode::BAD_REQUEST)
 			}
 		};
 
@@ -160,10 +180,7 @@ impl TransactionServer {
 						}
 
 						Message::Text(text) => {
-							#[cfg(debug_assertions)]
-							println!("WebSocket Message: {}", text);
-							#[cfg(not(debug_assertions))]
-							unreachable!();
+							dprintln!("WebSocket Message: {}", text);
 						}
 
 						_ => {}
@@ -217,5 +234,49 @@ impl TransactionServer {
 				webview_emit!("TransactionResetProgress", (id,));
 			}
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use tungstenite::{client::IntoClientRequest, Error, HandshakeError};
+
+	#[test]
+	fn only_the_app_can_connect() {
+		let server = TransactionServer::init().unwrap();
+		let connect = |origin: Option<&str>| {
+			let mut request = format!("ws://localhost:{}", server.port).into_client_request().unwrap();
+			let headers = request.headers_mut();
+			headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_static("gmpublisher"));
+			if let Some(origin) = origin {
+				headers.insert("Origin", HeaderValue::from_str(origin).unwrap());
+			}
+
+			let stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+			stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+			tungstenite::client(request, stream)
+		};
+
+		let message = || TransactionMessage::Status(7, "private".to_string());
+		server.tx.send(message()).unwrap();
+
+		for origin in [
+			None,
+			Some("null"),
+			Some("https://evil.example"),
+			Some("http://localhost"),
+			Some("http://localhost:1420.evil.example"),
+			Some("http://tauri.localhost.evil.example"),
+		] {
+			match connect(origin) {
+				Err(HandshakeError::Failure(Error::Http(response))) => assert_eq!(response.status(), StatusCode::FORBIDDEN),
+				_ => panic!("{:?} was not refused", origin),
+			}
+		}
+
+		// The app still connects after them, and gets the message that they didn't
+		let (mut client, _) = connect(Some(APP_ORIGIN)).unwrap();
+		assert_eq!(client.read().unwrap().into_data()[..], message().as_bytes()[..]);
 	}
 }
