@@ -85,7 +85,8 @@ jobs:
         fail_on_unmatched_files: true
 
   build_macos:
-    runs-on: macos-latest
+    # macos-latest is an ARM runner, which GitHub often fails to allocate
+    runs-on: macos-26-intel
     permissions:
       contents: write
     steps:
@@ -98,7 +99,7 @@ jobs:
         cd /tmp/rust-toolchain-plz
         cargo init --lib
         cargo check
-        rustup target add x86_64-apple-darwin
+        rustup target add x86_64-apple-darwin aarch64-apple-darwin
 
     - uses: actions/setup-node@v2
 
