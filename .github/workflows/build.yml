@@ -43,10 +43,10 @@ jobs:
         node-version: 22
 
     - name: Install NPM dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
-      run: npm run tauri build -- -v
+      run: npm run tauri build -- -v -- --locked
 
     - name: Prepare ZIP
       run: |
@@ -71,10 +71,10 @@ jobs:
     - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
 
     - name: Install NPM dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
-      run: npm run tauri build -- -v
+      run: npm run tauri build -- -v -- --locked
       env:
         RUSTFLAGS: -Ctarget-feature=+crt-static
 
@@ -104,10 +104,10 @@ jobs:
     - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
 
     - name: Install NPM dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
-      run: npm run tauri build -- --target universal-apple-darwin -v
+      run: npm run tauri build -- --target universal-apple-darwin -v -- --locked
 
     - name: Copy Steamworks SDK to bundle
       run: cp src-tauri/lib/steam_api/redistributable_bin/osx/libsteam_api.dylib src-tauri/target/universal-apple-darwin/release/bundle/macos/gmpublisher.app/Contents/MacOS/libsteam_api.dylib
