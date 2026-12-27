@@ -169,6 +169,11 @@ impl Steam {
 		}
 	}
 
+	/// False until Steam has been found running. `client()` panics before that.
+	pub fn initialized(&self) -> bool {
+		self.interface.try_borrow().is_ok_and(|interface| interface.is_some())
+	}
+
 	pub fn connected(&self) -> bool {
 		self.connected.load(std::sync::atomic::Ordering::Acquire)
 	}

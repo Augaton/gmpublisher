@@ -173,6 +173,17 @@ impl Downloads {
 
 	pub fn download<IDs: Into<IDList>>(&self, ids: IDs) {
 		let mut ids: Vec<PublishedFileId> = ids.into().into();
+
+		if !steam!().initialized() {
+			for item in ids {
+				let transaction = transaction!();
+				webview_emit!("DownloadStarted", transaction.id);
+				transaction.data((0, item));
+				transaction.error("ERR_STEAM_ERROR", steamworks::SteamError::NoConnection.to_string());
+			}
+			return;
+		}
+
 		let extract_destination = Arc::new(app_data!().settings.read().extract_destination.to_owned());
 
 		struct PossibleCollectionsState {

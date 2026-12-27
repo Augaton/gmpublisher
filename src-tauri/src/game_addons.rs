@@ -74,41 +74,14 @@ impl GameAddons {
 		Some((path, file_name[..(file_name.len() - 4)].to_owned()))
 	}
 
-	pub fn get_ws_id<S: AsRef<str>>(_file_name: S) -> Option<PublishedFileId> {
-		let _file_name = _file_name.as_ref();
-		let file_name = _file_name.strip_prefix("ds_").unwrap_or(_file_name);
-
-		if let Ok(id) = str::parse::<u64>(file_name) {
-			return Some(PublishedFileId(id));
+	/// Finds the Workshop ID at the end of a file name without its extension, e.g. `my_addon_123456`
+	pub fn get_ws_id<S: AsRef<str>>(file_name: S) -> Option<PublishedFileId> {
+		let file_name = file_name.as_ref();
+		let prefix = file_name.trim_end_matches(|c: char| c.is_ascii_digit());
+		match file_name[prefix.len()..].parse() {
+			Ok(0) | Err(_) => None,
+			Ok(id) => Some(PublishedFileId(id)),
 		}
-
-		let id = GameAddons::extract_suffix_ws_id(file_name);
-		if id == 0 {
-			None
-		} else {
-			Some(PublishedFileId(id))
-		}
-	}
-
-	fn extract_suffix_ws_id<S: AsRef<str>>(file_name: S) -> u64 {
-		let mut id = 0u64;
-		for char in file_name.as_ref()
-			.chars()
-			.rev() // Reverse iterator so we're looking at the suffix (the PublishedFileId)
-			.take_while(|c| c.is_ascii_digit())
-			.collect::<Vec<char>>()
-			.into_iter()
-			.rev()
-		{
-			match id.checked_add(char::to_digit(char, 10).unwrap() as u64) {
-				None => return 0,
-				Some(id_op) => match 10_u64.checked_mul(id_op) {
-					None => return 0,
-					Some(id_op) => id = id_op,
-				},
-			}
-		}
-		id
 	}
 
 	fn get_workshop_content_dir<P: AsRef<Path>>(gmod: P) -> Option<PathBuf> {
@@ -183,13 +156,8 @@ impl GameAddons {
 				Err(_) => return,
 			};
 
-			for (path, _file_name) in addons.filter_map(GameAddons::gma_check) {
-				let file_name = _file_name.strip_prefix("ds_").unwrap_or(&_file_name);
-				let id = GameAddons::extract_suffix_ws_id(file_name);
-
-				tx_addons_metadata
-					.send((path, if id == 0 { None } else { Some(PublishedFileId(id / 10)) }))
-					.unwrap();
+			for (path, file_name) in addons.filter_map(GameAddons::gma_check) {
+				tx_addons_metadata.send((path, GameAddons::get_ws_id(file_name))).unwrap();
 			}
 		});
 
@@ -221,7 +189,10 @@ impl GameAddons {
 					gma.set_ws_id(id);
 				}
 
-				ignore! { gma.metadata() };
+				// A truncated file is still listed, under its file name
+				if let Err(err) = gma.metadata() {
+					eprintln!("Failed to read the metadata of {}: {}", path.display(), err);
+				}
 
 				tx.send(gma).unwrap();
 			}
@@ -279,13 +250,18 @@ impl GameAddons {
 	pub fn discover_addons(&self) {
 		main_thread_forbidden!();
 
-		match self.discovered.load(Ordering::Acquire).into() {
-			Discovered::Yes => {}
-			Discovered::No => self.refresh(),
-			Discovered::Discovering => loop {
-				sleep_ms!(25);
-				game_addons!().discover_addons();
-			},
+		let state = self
+			.discovered
+			.compare_exchange(Discovered::No.into(), Discovered::Discovering.into(), Ordering::AcqRel, Ordering::Acquire);
+		match state.map_err(Discovered::from) {
+			Ok(_) => self.refresh(),
+			Err(Discovered::Yes | Discovered::No) => {}
+			// Another thread is already discovering. If it finds nothing, the next call will retry.
+			Err(Discovered::Discovering) => {
+				while matches!(self.discovered.load(Ordering::Acquire).into(), Discovered::Discovering) {
+					sleep_ms!(25);
+				}
+			}
 		}
 	}
 
@@ -319,8 +295,9 @@ pub fn browse_installed_addons(page: u32) -> InstalledAddonsPage {
 	game_addons!().discover_addons();
 
 	let start = ((page.max(1) - 1) as usize) * crate::steam::RESULTS_PER_PAGE;
+	let total = game_addons!().paths.read().len(); // released before locking `pages`, refresh() locks them in the opposite order
 	InstalledAddonsPage(
-		game_addons!().paths.read().len(),
+		total,
 		RwLockReadGuard::map(game_addons!().pages.read(), |read| {
 			steam!().fetch_workshop_items(
 				read.iter()
@@ -345,11 +322,9 @@ pub fn get_installed_addon(path: PathBuf) -> Option<Arc<Addon>> {
 	if path.is_absolute() && path.is_file() && crate::path::has_extension(&path, "gma") {
 		match GMAFile::open(&path) {
 			Ok(mut gma) => {
-				if let Some(id) = GameAddons::get_ws_id(path.file_name().unwrap().to_string_lossy()) {
-					gma.set_ws_id(id);
+				if let Err(err) = gma.metadata() {
+					eprintln!("Failed to read the metadata of {}: {}", path.display(), err);
 				}
-
-				ignore! { gma.metadata() };
 
 				let gma = Arc::new(Addon::Installed(gma));
 				game_addons!().external.write().insert(path, Some(gma.clone()));
@@ -393,9 +368,47 @@ pub fn downloader_extract_gmas(paths: Vec<PathBuf>) {
 }
 
 pub fn free_caches() {
-	let mut paths = crate::game_addons!().paths.write();
+	// Same order as refresh()
 	let mut pages = crate::game_addons!().pages.write();
+	let mut paths = crate::game_addons!().paths.write();
 	*paths = HashMap::new();
 	*pages = Vec::new();
 	crate::game_addons!().discovered.store(Discovered::No.into(), Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::time::Duration;
+
+	#[test]
+	fn workshop_id_is_the_numeric_suffix() {
+		let id = |file_name| GameAddons::get_ws_id(file_name).map(|id| id.0);
+		assert_eq!(id("123456"), Some(123456));
+		assert_eq!(id("ds_123456"), Some(123456));
+		assert_eq!(id("my_addon_123456"), Some(123456));
+		assert_eq!(id("my_addon"), None);
+		assert_eq!(id("my_addon_0"), None);
+		assert_eq!(id("my_addon_99999999999999999999999"), None);
+		assert_eq!(id(""), None);
+	}
+
+	#[test]
+	fn discover_addons_waits_then_returns() {
+		for outcome in [Discovered::Yes, Discovered::No] {
+			let addons = Arc::new(GameAddons::init());
+			addons.discovered.store(Discovered::Discovering.into(), Ordering::Release);
+
+			let (tx, rx) = mpsc::channel();
+			let waiter = addons.clone();
+			std::thread::spawn(move || {
+				waiter.discover_addons();
+				tx.send(()).unwrap();
+			});
+
+			assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "returned before discovery finished");
+			addons.discovered.store(outcome.into(), Ordering::Release);
+			assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "still blocked after discovery finished");
+		}
+	}
 }
