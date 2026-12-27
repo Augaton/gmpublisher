@@ -3,7 +3,6 @@ use crate::{
 	Transaction, GMOD_APP_ID,
 };
 use image::{DynamicImage, GenericImageView, ImageError, ImageFormat};
-use path_slash::{PathBufExt, PathExt};
 use std::{
 	fs::File,
 	io::BufReader,
@@ -12,7 +11,6 @@ use std::{
 	time::{Duration, Instant},
 };
 use steamworks::{ClientManager, PublishedFileId, SteamError, UpdateStatus, UpdateWatchHandle};
-use walkdir::WalkDir;
 
 #[cfg(not(target_os = "windows"))]
 use std::collections::HashSet;
@@ -27,6 +25,7 @@ pub enum PublishError {
 	IconTooSmall,
 	IconInvalidFormat,
 	IOError,
+	PathIOError(PathBuf),
 	SteamError(SteamError),
 	ImageError(ImageError),
 }
@@ -42,6 +41,7 @@ impl std::fmt::Display for PublishError {
 			PublishError::IconTooSmall => write!(f, "ERR_ICON_TOO_SMALL"),
 			PublishError::IconInvalidFormat => write!(f, "ERR_ICON_INVALID_FORMAT"),
 			PublishError::IOError => write!(f, "ERR_IO_ERROR"),
+			PublishError::PathIOError(path) => write!(f, "ERR_PATH_IO_ERROR:{}", path.display()),
 			PublishError::SteamError(error) => write!(f, "ERR_STEAM_ERROR:{}", error),
 			PublishError::ImageError(error) => write!(f, "ERR_IMAGE_ERROR:{}", error),
 		}
@@ -66,7 +66,8 @@ impl From<ImageError> for PublishError {
 	}
 }
 impl From<std::io::Error> for PublishError {
-	fn from(_: std::io::Error) -> PublishError {
+	fn from(error: std::io::Error) -> PublishError {
+		eprintln!("I/O error: {}", error); // the interface doesn't show the cause
 		PublishError::IOError
 	}
 }
@@ -137,9 +138,10 @@ impl WorkshopIcon {
 		!matches!(format, ImageFormat::Gif) && ((width < 512 || height < 512) || (width != height))
 	}
 }
-impl From<WorkshopIcon> for PathBuf {
-	fn from(val: WorkshopIcon) -> Self {
-		match val {
+impl WorkshopIcon {
+	/// The path of the image to upload. An image that doesn't exist as is on the disk is written to `dir`.
+	fn into_path(self, dir: &Path) -> Result<PathBuf, PublishError> {
+		Ok(match self {
 			WorkshopIcon::Custom {
 				path,
 				image,
@@ -155,8 +157,7 @@ impl From<WorkshopIcon> for PathBuf {
 						_ => unreachable!(),
 					};
 
-					let mut temp_img = app_data!().temp_dir().to_owned();
-					temp_img.push(format!("gmpublisher_upscaled_icon.{}", format_extension));
+					let temp_img = dir.join(format!("gmpublisher_upscaled_icon.{}", format_extension));
 
 					let image = image.resize_exact(512, 512, image::imageops::FilterType::CatmullRom);
 					match image.save_with_format(&temp_img, format) {
@@ -168,14 +169,11 @@ impl From<WorkshopIcon> for PathBuf {
 				}
 			}
 			WorkshopIcon::Default => {
-				let mut path = app_data!().temp_dir().to_owned();
-				path.push("gmpublisher_default_icon.png");
-				if !path.is_file() && path.metadata().map(|metadata| metadata.len()).unwrap_or(0) != WORKSHOP_DEFAULT_ICON.len() as u64 {
-					std::fs::write(&path, WORKSHOP_DEFAULT_ICON).expect("Failed to write default icon to temp directory!");
-				}
+				let path = dir.join("gmpublisher_default_icon.png");
+				std::fs::write(&path, WORKSHOP_DEFAULT_ICON)?;
 				path
 			}
-		}
+		})
 	}
 }
 impl WorkshopIcon {
@@ -209,14 +207,19 @@ impl WorkshopIcon {
 	}
 }
 
-/// Deletes the packed GMA and its directory once publishing is over, whatever the outcome
-struct TempGMA(PathBuf);
-impl Drop for TempGMA {
+/// The directory where an upload is prepared. It is deleted once publishing is over, whatever the outcome.
+struct StagingDir(PathBuf);
+impl StagingDir {
+	/// Each task has its own, as a cancelled one may still be packing
+	fn new(transaction: &Transaction) -> Result<StagingDir, PublishError> {
+		let path = app_data!().staging_dir().join(format!("gmpublisher_publishing_{}", transaction.id));
+		std::fs::create_dir_all(&path)?;
+		Ok(StagingDir(path))
+	}
+}
+impl Drop for StagingDir {
 	fn drop(&mut self) {
-		std::fs::remove_file(&self.0).ok();
-		if let Some(dir) = self.0.parent() {
-			std::fs::remove_dir(dir).ok();
-		}
+		std::fs::remove_dir_all(&self.0).ok();
 	}
 }
 
@@ -226,13 +229,13 @@ pub enum WorkshopUpdateType {
 		path: ContentPath,
 		tags: Vec<String>,
 		addon_type: String,
-		preview: WorkshopIcon,
+		preview: PathBuf,
 	},
 	Update {
 		path: ContentPath,
 		tags: Vec<String>,
 		addon_type: String,
-		preview: Option<WorkshopIcon>,
+		preview: Option<PathBuf>,
 		changes: Option<String>,
 	},
 }
@@ -266,7 +269,7 @@ impl Steam {
 					.start_item_update(GMOD_APP_ID, id)
 					.content_path(&path)
 					.title(&title)
-					.preview_path(&Into::<PathBuf>::into(preview))
+					.preview_path(&preview)
 					.tags(tags, false)
 					.description("Uploaded with [url=https://github.com/WilliamVenner/gmpublisher]gmpublisher[/url]")
 					.submit(None, move |result| {
@@ -286,11 +289,9 @@ impl Steam {
 				tags.push("Addon".to_string());
 				tags.push(addon_type);
 
-				let preview_path: Option<PathBuf> = preview.map(|value| value.into());
-
 				let update = self.client().ugc().start_item_update(GMOD_APP_ID, id);
-				match preview_path {
-					Some(preview_path) => update.preview_path(&preview_path),
+				match preview {
+					Some(preview) => update.preview_path(&preview),
 					None => update,
 				}
 				.content_path(&path)
@@ -372,13 +373,13 @@ impl Steam {
 		(Some(id), self.update(id, details, transaction))
 	}
 
-	pub fn update_icon(&self, addon_id: PublishedFileId, icon: WorkshopIcon, transaction: &Transaction) -> Result<bool, PublishError> {
+	pub fn update_icon(&self, addon_id: PublishedFileId, icon: &Path, transaction: &Transaction) -> Result<bool, PublishError> {
 		let (tx, rx) = mpsc::channel();
 		let update_handle = self
 			.client()
 			.ugc()
 			.start_item_update(GMOD_APP_ID, addon_id)
-			.preview_path(&Into::<PathBuf>::into(icon))
+			.preview_path(icon)
 			.submit(None, move |result| {
 				let _ = tx.send(result);
 			});
@@ -393,8 +394,6 @@ pub fn verify_whitelist(path: PathBuf) -> Result<(Vec<GMAEntry>, u64), PublishEr
 		return Err(PublishError::InvalidContentPath);
 	}
 
-	let content_root = path.clone();
-
 	let ignore = app_data!().settings.read().ignore_globs.clone();
 
 	let mut size = 0;
@@ -405,33 +404,9 @@ pub fn verify_whitelist(path: PathBuf) -> Result<(Vec<GMAEntry>, u64), PublishEr
 	#[cfg(not(target_os = "windows"))]
 	let mut dedup: HashSet<String> = HashSet::new();
 
-	for (path, relative_path) in WalkDir::new(&path)
-		.follow_links(false)
-		.contents_first(true)
-		.into_iter()
-		.filter_map(|entry| {
-			let entry = entry.ok()?;
+	for file in crate::gma::addon_files(&path, &ignore) {
+		let (path, relative_path) = file.map_err(PublishError::PathIOError)?;
 
-			if entry.path_is_symlink() {
-				return None;
-			}
-
-			let path = entry.into_path();
-
-			if path.is_dir() {
-				return None;
-			}
-
-			let relative_path = match path.strip_prefix(&content_root) {
-				Ok(rel_path) => rel_path.to_slash_lossy().to_string(),
-				Err(_) => return None,
-			};
-
-			Some((path, relative_path))
-		})
-		.filter(|(_, relative_path)| crate::gma::whitelist::filter_default_ignored(relative_path))
-		.filter(|(_, relative_path)| !crate::gma::whitelist::is_ignored(relative_path, &ignore))
-	{
 		#[cfg(not(target_os = "windows"))]
 		{
 			if !dedup.insert(relative_path.to_lowercase()) {
@@ -488,8 +463,12 @@ pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId
 			return;
 		}
 
-		let preview = match WorkshopIcon::new(icon_path, upscale) {
-			Ok(icon) => icon,
+		let prepared = StagingDir::new(&transaction).and_then(|staging| {
+			let preview = WorkshopIcon::new(icon_path, upscale)?.into_path(&staging.0)?;
+			Ok((staging, preview))
+		});
+		let (_staging, preview) = match prepared {
+			Ok(prepared) => prepared,
 			Err(error) => {
 				transaction.error(error.to_string(), turbonone!());
 				return;
@@ -502,7 +481,7 @@ pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId
 		}
 		transaction.status("PUBLISH_STARTING");
 
-		let result = steam!().update_icon(addon_id, preview, &transaction);
+		let result = steam!().update_icon(addon_id, &preview, &transaction);
 
 		match result {
 			Ok(legal_agreement) => {
@@ -542,45 +521,34 @@ pub fn publish(
 			return;
 		}
 
-		let preview = match icon_path {
-			Some(icon_path) => {
-				transaction.status("PUBLISH_PROCESSING_ICON");
+		if icon_path.is_some() {
+			transaction.status("PUBLISH_PROCESSING_ICON");
+		}
 
-				match WorkshopIcon::new(icon_path, upscale) {
-					Ok(icon) => Some(icon),
-					Err(error) => {
-						transaction.error(error.to_string(), turbonone!());
-						return;
-					}
-				}
-			}
-			None => {
-				if !is_updating {
-					Some(WorkshopIcon::Default)
-				} else {
-					None
-				}
+		// The icon has to be ready before the item is created, or a failure would leave an empty item on the Workshop
+		let prepared = StagingDir::new(&transaction).and_then(|staging| {
+			let icon = match icon_path {
+				Some(icon_path) => Some(WorkshopIcon::new(icon_path, upscale)?),
+				None if is_updating => None,
+				None => Some(WorkshopIcon::Default),
+			};
+			let preview = icon.map(|icon| icon.into_path(&staging.0)).transpose()?;
+			Ok((staging, preview))
+		});
+		let (staging, preview) = match prepared {
+			Ok(prepared) => prepared,
+			Err(error) => {
+				transaction.error(error.to_string(), turbonone!());
+				return;
 			}
 		};
 
 		transaction.status("PUBLISH_PACKING");
 
-		let mut path = app_data!().temp_dir().to_owned();
-		path.pop();
-		path.push(format!("gmpublisher_publishing_{}", transaction.id)); // a cancelled task may still be packing
-
-		if std::fs::create_dir_all(&path).is_err() {
-			transaction.error("ERR_IO_ERROR", turbonone!());
-			return;
-		}
-
-		path.push("gmpublisher.gma");
-		let _cleanup = TempGMA(path.clone());
-
 		{
 			let gma = GMAFile {
 				// TODO convert to GMAFile::new()
-				path: path.clone(),
+				path: staging.0.join("gmpublisher.gma"),
 				size: 0,
 				id: None,
 				metadata: Some(GMAMetadata::Standard {
@@ -605,10 +573,7 @@ pub fn publish(
 			}
 		}
 
-		let mut content_path = path.clone();
-		content_path.pop();
-
-		let content_path = match ContentPath::new(content_path) {
+		let content_path = match ContentPath::new(staging.0.clone()) {
 			Ok(content_path) => content_path,
 			Err(error) => {
 				transaction.error(error.to_string(), turbonone!());
@@ -713,6 +678,17 @@ pub fn verify_icon(path: PathBuf) -> Result<(String, bool), Transaction> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn unwritable_default_icon_is_an_error() {
+		let dir = std::env::temp_dir().join(format!("gmpublisher_test_icon_{}", std::process::id()));
+		assert!(matches!(WorkshopIcon::Default.into_path(&dir), Err(PublishError::IOError)));
+
+		std::fs::create_dir_all(&dir).unwrap();
+		let icon = WorkshopIcon::Default.into_path(&dir).ok().map(|path| std::fs::read(path).unwrap());
+		std::fs::remove_dir_all(&dir).unwrap();
+		assert_eq!(icon.as_deref(), Some(WORKSHOP_DEFAULT_ICON));
+	}
 
 	#[test]
 	fn progress_restarts_at_each_upload_step() {

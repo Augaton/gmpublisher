@@ -2,10 +2,7 @@ use std::{
 	fs::{self, File},
 	io::{BufWriter, Cursor, Read, SeekFrom},
 	path::{Path, PathBuf},
-	sync::{
-		atomic::{AtomicBool, AtomicUsize, Ordering},
-		Arc,
-	},
+	sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use crate::{app_data, transactions::Transaction};
@@ -22,6 +19,9 @@ use serde::{Deserialize, Serialize};
 lazy_static! {
 	pub static ref THREAD_POOL: ThreadPool = thread_pool!();
 }
+
+/// How much is decompressed between two updates of the progress
+const DECOMPRESS_CHUNK: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum ExtractionOverwriteMode {
@@ -106,7 +106,8 @@ impl GMAFile {
 
 		let input = File::open(path.as_ref())?;
 
-		let bytes_total = input.metadata().map(|metadata| metadata.len()).ok();
+		let bytes_total = input.metadata()?.len();
+		transaction.data((turbonone!(), bytes_total));
 
 		let lzma_decoder = xz2::stream::Stream::new_lzma_decoder(u64::MAX).map_err(|err| {
 			eprintln!("LZMA error: {err:?}");
@@ -115,48 +116,22 @@ impl GMAFile {
 
 		let mut xz_decoder = xz2::read::XzDecoder::new_stream(input, lzma_decoder);
 
-		let mut output = if let Some(ref bytes_total) = bytes_total {
-			Vec::with_capacity((*bytes_total * 5) as usize)
-		} else {
-			Vec::new()
-		};
+		let mut output = Vec::with_capacity(bytes_total as usize);
+		let result = loop {
+			if transaction.aborted() {
+				return Err(GMAError::Cancelled);
+			}
 
-		let result = if let Some(bytes_total) = bytes_total {
-			transaction.data((turbonone!(), bytes_total));
-
-			let bytes_total_f = bytes_total as f64;
-
-			let complete = Arc::new(AtomicBool::new(false));
-			let complete_ref = complete.clone();
-
-			struct StupidlyUnsafeProgressMonitorPtr<T: Read>(*mut xz2::read::XzDecoder<T>);
-			unsafe impl<T: Read> Sync for StupidlyUnsafeProgressMonitorPtr<T> {}
-			unsafe impl<T: Read> Send for StupidlyUnsafeProgressMonitorPtr<T> {}
-
-			let xz_decoder_ptr = StupidlyUnsafeProgressMonitorPtr(&mut xz_decoder as *mut _);
-			rayon::spawn(move || {
-				#[allow(clippy::redundant_locals)]
-				let xz_decoder_ptr = xz_decoder_ptr;
-				while !complete_ref.load(Ordering::Acquire) {
-					let xz_decoder = unsafe { &mut *xz_decoder_ptr.0 };
-
-					let bytes_read = xz_decoder.total_in() as f64;
-					transaction.progress(bytes_read / bytes_total_f);
-
-					let decompressed_bytes = xz_decoder.total_out();
-					if decompressed_bytes > bytes_total {
-						transaction.data((turbonone!(), decompressed_bytes));
+			match xz_decoder.by_ref().take(DECOMPRESS_CHUNK).read_to_end(&mut output) {
+				Ok(0) => break Ok(()),
+				Ok(_) => {
+					transaction.progress(xz_decoder.total_in() as f64 / bytes_total as f64);
+					if output.len() as u64 > bytes_total {
+						transaction.data((turbonone!(), output.len()));
 					}
-
-					sleep_ms!(25);
 				}
-			});
-
-			let result = xz_decoder.read_to_end(&mut output);
-			complete.store(true, Ordering::Release);
-			result
-		} else {
-			xz_decoder.read_to_end(&mut output)
+				Err(err) => break Err(err),
+			}
 		};
 
 		if let Err(err) = result {
@@ -432,6 +407,40 @@ mod tests {
 		bytes.extend(0u32.to_le_bytes());
 		bytes.extend(b"helloworld");
 		bytes
+	}
+
+	#[test]
+	fn decompresses_legacy_downloads() {
+		// Larger than a chunk, to go through several
+		let mut bytes = gma_bytes();
+		bytes.resize(DECOMPRESS_CHUNK as usize * 2 + 123, b'x');
+
+		let options = xz2::stream::LzmaOptions::new_preset(1).unwrap();
+		let encoder = xz2::stream::Stream::new_lzma_encoder(&options).unwrap();
+		let mut compressed = Vec::new();
+		xz2::read::XzEncoder::new_stream(&bytes[..], encoder)
+			.read_to_end(&mut compressed)
+			.unwrap();
+
+		let path = std::env::temp_dir().join(format!("gmpublisher_test_lzma_{}.bin", std::process::id()));
+		let decompress = |compressed: &[u8], transaction: Transaction| {
+			fs::write(&path, compressed).unwrap();
+			GMAFile::decompress(&path, transaction)
+		};
+		let complete = decompress(&compressed, transaction!());
+		let corrupted = decompress(&[&compressed[..13], &[0xff; 4096][..]].concat(), transaction!());
+		let cancelled = transaction!();
+		cancelled.cancel();
+		let cancelled = decompress(&compressed, cancelled);
+		fs::remove_file(&path).unwrap();
+
+		let mut gma = complete.unwrap();
+		assert_eq!(gma.size, bytes.len() as u64);
+		assert_eq!(gma.membuffer.as_ref().unwrap().as_ref(), &bytes[..]);
+		gma.entries().unwrap();
+		assert_eq!(gma.entries.unwrap().len(), 2);
+		assert!(corrupted.is_err());
+		assert!(matches!(cancelled, Err(GMAError::Cancelled)));
 	}
 
 	#[test]

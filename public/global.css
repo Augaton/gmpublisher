@@ -17,13 +17,14 @@
 	--success-dark: hsl(var(--success-custom), calc(var(--success-custom-l) * .75));
 }
 
-*:not(.select) {
+/* Text fields can't be typed in without it on old versions of WebKit, such as the one of macOS 10.15 and 11 */
+*:not(.select):not(input):not(textarea) {
 	-webkit-user-select: none;
 	-moz-user-select: none;
 	-ms-user-select: none;
 	user-select: none;
 }
-.select {
+.select, input, textarea {
 	-webkit-user-select: text;
 	-moz-user-select: text;
 	-ms-user-select: text;

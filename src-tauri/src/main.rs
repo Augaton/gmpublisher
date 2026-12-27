@@ -94,11 +94,17 @@ fn main() {
 
 	//ignore! { app_data::write_tauri_settings() };
 
-	globals::init_globals();
-
 	println!("Starting GUI...");
 
-	tauri::Builder::default()
+	let app = tauri::Builder::default()
+		// Has to be the first plugin. It exits the process if gmpublisher is already running:
+		// both would write to the same files, and WebView2 can refuse to open the second window.
+		.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+			if let Some(window) = app.get_webview_window("gmpublisher") {
+				window.unminimize().ok();
+				window.set_focus().ok();
+			}
+		}))
 		.setup(|app| {
 			let settings = APP_DATA.settings.read();
 
@@ -126,8 +132,13 @@ fn main() {
 		.plugin(webview::ErrorReporter)
 		.plugin(appdata::Plugin)
 		.invoke_handler(commands::invoke_handler())
-		.run(tauri::generate_context!())
+		.build(tauri::generate_context!())
 		.unwrap();
+
+	// Not before the check for another instance, as this connects to Steam
+	globals::init_globals();
+
+	app.run(|_, _| {});
 
 	println!("Goodbye!");
 }

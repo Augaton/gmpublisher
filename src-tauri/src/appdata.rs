@@ -278,6 +278,18 @@ impl AppData {
 		RwLockCow::Borrowed(&*TEMP_DIR)
 	}
 
+	/// Where uploads are prepared. It is the temp directory, unless it's the default one on Linux:
+	/// Steam reads the files itself, and has its own /tmp when it is sandboxed, as on NixOS.
+	pub fn staging_dir(&self) -> PathBuf {
+		let temp_dir = self.temp_dir();
+		if cfg!(target_os = "linux") && matches!(temp_dir, RwLockCow::Borrowed(_)) {
+			if let Some(cache_dir) = dirs_next::cache_dir() {
+				return cache_dir.join("gmpublisher");
+			}
+		}
+		temp_dir.to_owned()
+	}
+
 	pub fn user_data_dir(&self) -> RwLockCow<'_, PathBuf> {
 		let lock = self.settings.read();
 		if let Some(ref user_data) = lock.user_data {

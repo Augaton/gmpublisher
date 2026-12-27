@@ -1,10 +1,11 @@
 <script>
 	import { writable } from 'svelte/store';
-	import { Steam } from '../steam';
+	import { Steam, installedAddonsVersion } from '../steam';
 	import AddonScroller from '../components/AddonScroller.svelte';
 	import PreviewGMA from '../components/PreviewGMA.svelte';
 
 	let page = 0;
+	$: $installedAddonsVersion, page = 0;
 	function next() {
 		return Steam.getInstalledAddons(++page);
 	}
@@ -17,6 +18,8 @@
 	}
 </script>
 
-<AddonScroller next={next} {onClick}/>
+{#key $installedAddonsVersion}
+	<AddonScroller next={next} {onClick}/>
+{/key}
 
 <PreviewGMA active={previewingGMA} {promises} cancel={() => previewingGMA = false}/>

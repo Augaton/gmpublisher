@@ -40,7 +40,8 @@ impl Display for GMAError {
 	}
 }
 impl From<std::io::Error> for GMAError {
-	fn from(_: std::io::Error) -> Self {
+	fn from(error: std::io::Error) -> Self {
+		eprintln!("I/O error: {}", error); // the interface doesn't show the cause
 		Self::IOError
 	}
 }

@@ -215,7 +215,9 @@ impl Downloads {
 
 	fn push_download(ugc: &UGC<ClientManager>, pending: &mut Vec<Download>, extract_destination: &ExtractDestination, item: PublishedFileId) {
 		let state = ugc.item_state(item);
-		if state.intersects(ItemState::INSTALLED) && !state.intersects(ItemState::NEEDS_UPDATE) {
+		// Steam only keeps track of the updates of the items that the user is subscribed to. The others stay in its cache
+		// for some time, and may be out of date: ask for them again, which only downloads what has changed.
+		if state.contains(ItemState::INSTALLED | ItemState::SUBSCRIBED) && !state.intersects(ItemState::NEEDS_UPDATE) {
 			if let Some(info) = ugc.item_install_info(item) {
 				Downloads::extract(PathBuf::from(info.folder), item, extract_destination.clone());
 			} else {
@@ -326,7 +328,13 @@ impl Downloads {
 
 				for download in downloading {
 					let pos = match in_progress.binary_search_by_key(&download.item, |x| x.item) {
-						Ok(_) => continue,
+						// Already downloading
+						Ok(_) => {
+							if !download.transaction.aborted() {
+								download.transaction.finished(turbonone!());
+							}
+							continue;
+						}
 						Err(pos) => pos,
 					};
 
@@ -342,6 +350,10 @@ impl Downloads {
 			}
 
 			loop {
+				// Start the new downloads right away, the current ones can be stuck behind something else in Steam
+				if !DOWNLOADS.downloading.lock().is_empty() {
+					break;
+				}
 				if let Some(mut in_progress) = in_progress.try_lock() {
 					if in_progress.is_empty() {
 						break;

@@ -5,7 +5,7 @@ use std::{
 	collections::{BTreeMap, BTreeSet, HashMap, LinkedList},
 	fs::{self, File},
 	io::{BufWriter, Seek, Write},
-	path::Path,
+	path::{Path, PathBuf},
 	time::SystemTime,
 };
 
@@ -24,6 +24,28 @@ lazy_static! {
 
 impl NTStringWriter for BufWriter<File> {}
 
+/// Lists the files of an addon with their path relative to its directory, except the ignored ones.
+/// The preview and the GMA both rely on it, so that what is shown is what gets published.
+///
+/// Links are followed, including Windows junctions. Anything that can't be read, such as a broken link
+/// or a link to one of its parents, is returned as an error with its path.
+pub fn addon_files<'a>(root: &'a Path, ignore: &'a [String]) -> impl Iterator<Item = Result<(PathBuf, String), PathBuf>> + 'a {
+	WalkDir::new(root).follow_links(true).into_iter().filter_map(move |entry| {
+		let (path, readable) = match entry {
+			Ok(entry) if entry.file_type().is_file() => (entry.into_path(), true),
+			Ok(_) => return None,
+			Err(err) => (err.path().unwrap_or(root).to_path_buf(), false),
+		};
+
+		let relative_path = path.strip_prefix(root).ok()?.to_slash_lossy();
+		if !whitelist::filter_default_ignored(&relative_path) || whitelist::is_ignored(&relative_path, ignore) {
+			return None;
+		}
+
+		Some(if readable { Ok((path, relative_path)) } else { Err(path) })
+	})
+}
+
 impl GMAFile {
 	pub fn write(&self) -> Result<BufWriter<File>, GMAError> {
 		Ok(BufWriter::new(File::create(&self.path)?))
@@ -35,7 +57,7 @@ impl GMAFile {
 		let src_path = src_path.as_ref();
 
 		let metadata = self.metadata.as_ref().expect("Expected metadata to be set");
-		let ignore = metadata.ignore().map(|ignore| ignore.to_vec().into_boxed_slice());
+		let ignore = metadata.ignore().map(Vec::as_slice).unwrap_or_default();
 
 		let (title, addon_json) = match metadata {
 			GMAMetadata::Legacy { title, .. } => (title.as_str(), None),
@@ -78,32 +100,23 @@ impl GMAFile {
 		let (rx, total) = {
 			let (tx, rx) = crossbeam::channel::unbounded();
 
-			let root_path_strip_len = src_path.to_string_lossy().len();
-
 			let mut total = 0.;
-			for (path, relative_path) in WalkDir::new(src_path).follow_links(false).into_iter().filter_map(|entry| {
-				entry.ok().and_then(|entry| {
-					if entry.file_type().is_file() {
-						let path = entry.into_path();
-
-						let relative_path = path.to_slash_lossy()[root_path_strip_len..].trim_matches('/').to_lowercase();
-
-						if whitelist::check(&relative_path) {
-							if let Some(ref ignore) = ignore {
-								if whitelist::is_ignored(&relative_path, ignore) {
-									return None;
-								}
-							}
-							return Some((path, relative_path));
-						} else {
-							transaction.data(("ERR_WHITELIST", relative_path));
-						}
-					}
-					None
-				})
-			}) {
+			for file in addon_files(src_path, ignore) {
 				if transaction.aborted() {
 					break;
+				}
+
+				let (path, relative_path) = match file {
+					Ok((path, relative_path)) => (path, relative_path.to_lowercase()),
+					Err(path) => {
+						transaction.error("ERR_PATH_IO_ERROR", path.display().to_string());
+						break;
+					}
+				};
+
+				if !whitelist::check(&relative_path) {
+					transaction.data(("ERR_WHITELIST", relative_path));
+					continue;
 				}
 
 				// Paths are lowercased, so two files on a case-sensitive file system can share the same entry
@@ -122,7 +135,7 @@ impl GMAFile {
 
 					let contents = match fs::read(&path) {
 						Ok(contents) => contents,
-						Err(_) => return transaction.error("ERR_PATH_IO_ERROR", path),
+						Err(_) => return transaction.error("ERR_PATH_IO_ERROR", path.display().to_string()),
 					};
 
 					let mut crc32 = crc32fast::Hasher::new();
@@ -187,6 +200,9 @@ impl GMAFile {
 
 		f.write_u32::<LittleEndian>(crc32)?;
 
+		// Dropping the writer would ignore the error, and a full disk would publish a truncated GMA
+		f.flush()?;
+
 		Ok(())
 	}
 }
@@ -246,6 +262,46 @@ mod tests {
 		let transaction = transaction!();
 		assert!(pack("collision", &[], &["lua/Foo.lua", "lua/foo.lua"], transaction.clone()).is_err());
 		assert!(transaction.aborted());
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn links_are_followed_and_broken_ones_reported() {
+		use std::os::unix::fs::symlink;
+
+		let root = std::env::temp_dir().join(format!("gmpublisher_test_{}_links", std::process::id()));
+		let (addon, elsewhere) = (root.join("addon"), root.join("elsewhere"));
+		fs::create_dir_all(addon.join("lua")).unwrap();
+		fs::create_dir_all(&elsewhere).unwrap();
+		fs::write(addon.join("lua/a.lua"), "a").unwrap();
+		fs::write(elsewhere.join("b.lua"), "b").unwrap();
+		symlink(&elsewhere, addon.join("lua/dir")).unwrap();
+		symlink(elsewhere.join("b.lua"), addon.join("lua/file.lua")).unwrap();
+
+		let list = |ignore: &[&str]| {
+			let ignore: Vec<String> = ignore.iter().map(|glob| glob.to_string()).collect();
+			let files: Result<Vec<_>, _> = addon_files(&addon, &ignore).collect();
+			files.map(|files| {
+				let mut files: Vec<String> = files.into_iter().map(|(_, relative_path)| relative_path).collect();
+				files.sort();
+				files
+			})
+		};
+
+		let followed = list(&[]);
+		symlink(root.join("missing"), addon.join("lua/broken.lua")).unwrap();
+		let broken = list(&[]);
+		let ignored = list(&["lua/broken.lua"]);
+		fs::remove_file(addon.join("lua/broken.lua")).unwrap();
+		symlink(&addon, addon.join("lua/loop")).unwrap();
+		let looping = list(&[]);
+		fs::remove_dir_all(&root).unwrap();
+
+		let expected = ["lua/a.lua", "lua/dir/b.lua", "lua/file.lua"];
+		assert_eq!(followed.unwrap(), expected);
+		assert_eq!(broken, Err(addon.join("lua/broken.lua")));
+		assert_eq!(ignored.unwrap(), expected);
+		assert_eq!(looping, Err(addon.join("lua/loop")));
 	}
 
 	#[test]
