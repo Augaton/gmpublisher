@@ -231,6 +231,8 @@
 	"ignored_for_convenience": "このファイルパターンは、利便性のためにデフォルトで無視されます。",
 	"ignored_for_this_addon": "このファイルパターンは、このアドオンでのみ無視されます。",
 	"this_addon_only": "このアドオンのみ",
+	"uncompressed_textures": "非圧縮テクスチャ: {n}件（約{size}削減可能）",
+	"uncompressed_textures_hint": "DXT1で保存してください。透明部分がある場合はDXT5を使用してください。法線マップは画質が落ちることがあるため、ゲーム内で確認してください。",
 	"file_browser": "ファイルブラウザー",
 	"file_browser_select": "ここにファイルをドロップするか、クリックして選択",
 	"no_files_found": "ファイルが見つかりません",

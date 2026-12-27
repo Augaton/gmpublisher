@@ -6,7 +6,7 @@ use image::{DynamicImage, GenericImageView, ImageError, ImageFormat};
 use parking_lot::Mutex;
 use std::{
 	fs::File,
-	io::BufReader,
+	io::{BufReader, Read},
 	path::{Path, PathBuf},
 	sync::{
 		mpsc::{self, Receiver, RecvTimeoutError, SendError},
@@ -432,8 +432,43 @@ impl Steam {
 	}
 }
 
-#[tauri::command]
-pub fn verify_whitelist(path: PathBuf, addon_ignore: Vec<String>) -> Result<(Vec<GMAEntry>, u64), PublishError> {
+/// A texture that would be much smaller in DXT, the compressed format of the game
+#[derive(serde::Serialize)]
+pub struct UncompressedTexture {
+	path: String,
+	/// An estimate, in bytes
+	saved: u64,
+}
+
+/// Smaller textures have too little to save to be worth a warning
+const UNCOMPRESSED_TEXTURE_MIN_SIZE: u64 = 256 * 1024;
+
+/// Estimates how many bytes a texture would lose in DXT5, or in DXT1 if its format has no transparency.
+/// Returns `None` if there is nothing to save, or if it can't be read, which packing reports.
+/// See https://developer.valvesoftware.com/wiki/VTF_(Valve_Texture_Format)
+fn dxt_savings(path: &Path, size: u64) -> Option<u64> {
+	if size < UNCOMPRESSED_TEXTURE_MIN_SIZE || !path.extension()?.eq_ignore_ascii_case("vtf") {
+		return None;
+	}
+
+	let mut header = [0; 56];
+	File::open(path).ok()?.read_exact(&mut header).ok()?;
+	let format = header.strip_prefix(b"VTF\0")?.last_chunk()?;
+	match i32::from_le_bytes(*format) {
+		// RGBA8888, ABGR8888, ARGB8888 and BGRA8888: from 32 to 8 bits per pixel
+		0 | 1 | 11 | 12 => Some(size / 4 * 3),
+		// RGB888, BGR888 and their "bluescreen" variants: from 24 to 4 bits per pixel
+		2 | 3 | 9 | 10 => Some(size / 6 * 5),
+		// BGRX8888: from 32 to 4 bits per pixel
+		16 => Some(size / 8 * 7),
+		_ => None,
+	}
+}
+
+/// Returns the files to publish, their total size, and the textures to compress, starting with those that have the most to save.
+/// It runs outside of the main thread, as reading the textures of a large addon would freeze the window.
+#[tauri::command(async)]
+pub fn verify_whitelist(path: PathBuf, addon_ignore: Vec<String>) -> Result<(Vec<GMAEntry>, u64, Vec<UncompressedTexture>), PublishError> {
 	if !path.is_dir() || !path.is_absolute() {
 		return Err(PublishError::InvalidContentPath);
 	}
@@ -444,6 +479,7 @@ pub fn verify_whitelist(path: PathBuf, addon_ignore: Vec<String>) -> Result<(Vec
 	let mut failed_extra = false;
 	let mut failed = Vec::with_capacity(10);
 	let mut files = Vec::new();
+	let mut uncompressed = Vec::new();
 
 	#[cfg(not(target_os = "windows"))]
 	let mut dedup: HashSet<String> = HashSet::new();
@@ -468,6 +504,12 @@ pub fn verify_whitelist(path: PathBuf, addon_ignore: Vec<String>) -> Result<(Vec
 		} else if failed.is_empty() {
 			let entry_size = path.metadata().map(|metadata| metadata.len()).unwrap_or(0);
 			size += entry_size;
+			if let Some(saved) = dxt_savings(&path, entry_size) {
+				uncompressed.push(UncompressedTexture {
+					path: relative_path.clone(),
+					saved,
+				});
+			}
 			files.push(GMAEntry {
 				path: relative_path,
 				size: entry_size,
@@ -481,7 +523,8 @@ pub fn verify_whitelist(path: PathBuf, addon_ignore: Vec<String>) -> Result<(Vec
 		if files.is_empty() {
 			Err(PublishError::NoEntries)
 		} else {
-			Ok((files, size))
+			uncompressed.sort_by_key(|texture| std::cmp::Reverse(texture.saved));
+			Ok((files, size, uncompressed))
 		}
 	} else {
 		failed.sort_unstable();
@@ -812,6 +855,32 @@ mod tests {
 		let icon = WorkshopIcon::Default.into_path(&dir).ok().map(|path| std::fs::read(path).unwrap());
 		std::fs::remove_dir_all(&dir).unwrap();
 		assert_eq!(icon.as_deref(), Some(WORKSHOP_DEFAULT_ICON));
+	}
+
+	#[test]
+	fn uncompressed_textures_are_detected() {
+		let root = test_dir("textures");
+		let savings = |name: &str, signature: &[u8], format: i32, size: usize| {
+			let mut texture = vec![0; size];
+			texture[..4].copy_from_slice(signature);
+			texture[52..56].copy_from_slice(&format.to_le_bytes());
+			std::fs::write(root.join(name), texture).unwrap();
+			dxt_savings(&root.join(name), size as u64)
+		};
+
+		const SIZE: usize = 480 * 1024;
+		assert_eq!(savings("bgra8888.vtf", b"VTF\0", 12, SIZE), Some(360 * 1024));
+		assert_eq!(savings("BGR888.VTF", b"VTF\0", 3, SIZE), Some(400 * 1024));
+		assert_eq!(savings("bgrx8888.vtf", b"VTF\0", 16, SIZE), Some(420 * 1024));
+
+		assert_eq!(savings("dxt1.vtf", b"VTF\0", 13, SIZE), None);
+		assert_eq!(savings("dxt5.vtf", b"VTF\0", 15, SIZE), None);
+		assert_eq!(savings("hdr.vtf", b"VTF\0", 24, SIZE), None);
+		assert_eq!(savings("small.vtf", b"VTF\0", 12, 1024), None);
+		assert_eq!(savings("not_a_texture.vtf", b"RIFF", 12, SIZE), None);
+		assert_eq!(savings("sound.wav", b"VTF\0", 12, SIZE), None);
+		assert_eq!(dxt_savings(&root.join("missing.vtf"), SIZE as u64), None);
+		std::fs::remove_dir_all(root).unwrap();
 	}
 
 	#[test]

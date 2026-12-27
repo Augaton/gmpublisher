@@ -33,6 +33,7 @@
 	let gmaIconBase64;
 	let gmaEntries = writable([]);
 	let gmaSize;
+	let uncompressedTextures = [];
 	let readyForPublish = false;
 	let ignoreGlobs = AppSettings.ignore_globs;
 	let addonIgnoreGlobs = [];
@@ -88,11 +89,12 @@
 	function checkPath(path, successSound) {
 		// The form may have moved on to another folder or addon by the time this one is checked
 		const check = ++lastCheck;
-		return invoke('verify_whitelist', { path, addonIgnore: addonIgnoreGlobs }).then(([entries, size]) => {
+		return invoke('verify_whitelist', { path, addonIgnore: addonIgnoreGlobs }).then(([entries, size, uncompressed]) => {
 			if (check !== lastCheck) return;
 
 			$gmaEntries = entries;
 			gmaSize = size;
+			uncompressedTextures = uncompressed;
 
 			pathFailMessage = null;
 			tippyFollow(pathInputContainer, pathFailMessage);
@@ -107,6 +109,7 @@
 			if (check !== lastCheck) return;
 
 			$gmaEntries = [];
+			uncompressedTextures = [];
 			pathValue = pathInput.value;
 			pathFailMessage = translateError(err);
 
@@ -127,6 +130,7 @@
 			pathFailMessage = null;
 			tippyFollow(pathInputContainer, pathFailMessage);
 			pathValue = '';
+			uncompressedTextures = [];
 			checkForm(false);
 		}
 	}
@@ -269,6 +273,7 @@
 		notes = '';
 		$gmaEntries = [];
 		gmaSize = null;
+		uncompressedTextures = [];
 		ignoreGlobs = AppSettings.ignore_globs;
 		addonIgnoreGlobs = AppSettings.addon_ignore_globs[updatingAddon?.id] ?? [];
 
@@ -459,6 +464,21 @@
 
 	<div id="middle-column">
 		<FileBrowser fileSelect={path => onPathChanged(path)} background={true} browsePath={pathValue.length > 0 ? pathValue : null} entriesList={gmaEntries} {openEntry} open={openAddon} size={gmaSize}/>
+
+		{#if uncompressedTextures.length > 0}
+			<details id="uncompressed">
+				<summary><Icon name="TriangleAlert" size="1rem"/>{$_('uncompressed_textures', { values: {
+					n: uncompressedTextures.length,
+					size: filesize(uncompressedTextures.reduce((total, { saved }) => total + saved, 0)),
+				}})}</summary>
+				<div>{$_('uncompressed_textures_hint')}</div>
+				<ul class="hide-scroll">
+					{#each uncompressedTextures as { path, saved }}
+						<li><span class="select">{path}</span><span>-{filesize(saved)}</span></li>
+					{/each}
+				</ul>
+			</details>
+		{/if}
 
 		<div id="changes-container">
 			<textarea id="changes" bind:value={notes} aria-label={$_($updatingAddon ? 'changelog' : 'description')} maxlength="7999"></textarea>
@@ -788,6 +808,45 @@
 	}
 	#upscale-container input {
 		margin-right: .5rem;
+	}
+
+	#uncompressed {
+		margin-top: 1rem;
+		font-size: .85em;
+		line-height: 1.4;
+	}
+	#uncompressed > summary {
+		cursor: pointer;
+	}
+	#uncompressed > summary > :global(.icon) {
+		margin: 0 .4rem;
+		vertical-align: text-bottom;
+		color: #ffb300;
+	}
+	#uncompressed > div {
+		margin-top: .5rem;
+	}
+	#uncompressed > ul {
+		list-style: none;
+		margin: .5rem 0 0;
+		padding: .3rem .6rem;
+		max-height: 7rem;
+		overflow: auto;
+		background-color: #292929;
+		border: 1px solid #101010;
+		border-radius: .4rem;
+	}
+	#uncompressed li {
+		display: flex;
+		justify-content: space-between;
+		padding: .2rem 0;
+	}
+	#uncompressed li > span:first-child {
+		word-break: break-all;
+	}
+	#uncompressed li > span:last-child {
+		margin-left: 1rem;
+		white-space: nowrap;
 	}
 
 	#changes-container {

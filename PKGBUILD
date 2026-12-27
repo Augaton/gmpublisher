@@ -6,16 +6,16 @@ pkgver=3.1.2
 pkgrel=2
 pkgdesc="Workshop Publishing Utility for Garry's Mod, written in Rust & Svelte and powered by Tauri"
 arch=('x86_64')
-url="https://github.com/WilliamVenner/gmpublisher"
+url="https://github.com/Augaton/gmpublisher"
 license=('GPL-3.0')
 depends=('webkit2gtk-4.1' 'libsoup3' 'hicolor-icon-theme' 'libappindicator-gtk3' 'gst-plugins-good' 'gst-plugins-bad' 'gst-libav')
 makedepends=('unzip')
 provides=("${_realname}")
 conflicts=("${_realname}")
 options=('!debug' '!strip')
-source=("${_realname}_linux64.zip::https://github.com/WilliamVenner/${_realname}/releases/download/${pkgver}/${_realname}_linux64.zip"
-        "LICENSE::https://raw.githubusercontent.com/WilliamVenner/${_realname}/${pkgver}/LICENSE"
-        "${_realname}.png::https://raw.githubusercontent.com/WilliamVenner/${_realname}/${pkgver}/src-tauri/icons/128x128.png")
+source=("${_realname}_linux64.zip::${url}/releases/download/${pkgver}/${_realname}_linux64.zip"
+        "LICENSE::${url}/raw/${pkgver}/LICENSE"
+        "${_realname}.png::${url}/raw/${pkgver}/src-tauri/icons/128x128.png")
 sha256sums=('SKIP'
             'SKIP'
             'SKIP')
