@@ -115,7 +115,7 @@ On Windows, use the path to `gmpublisher.exe`. A `.bat` script waits for it to f
 ![](https://github.com/Blueberryy/gmpublisher/assets/36592509/319e7681-46c4-4a79-9fdc-99db49bd2ccb) Ukrainian
 
 
-[Want to translate gmpublisher to your language?](https://github.com/WilliamVenner/gmpublisher/tree/master/i18n)
+[Want to translate gmpublisher to your language?](https://github.com/Augaton/gmpublisher/tree/master/i18n)
 
 ## Requirements
 
