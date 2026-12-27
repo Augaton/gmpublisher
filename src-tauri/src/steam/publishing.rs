@@ -533,9 +533,13 @@ pub fn publish(
 				None => Some(WorkshopIcon::Default),
 			};
 			let preview = icon.map(|icon| icon.into_path(&staging.0)).transpose()?;
-			Ok((staging, preview))
+
+			// Steam uploads everything in this directory as the content of the addon, so the icon stays out of it
+			let content_dir = staging.0.join("content");
+			std::fs::create_dir_all(&content_dir)?;
+			Ok((staging, content_dir, preview))
 		});
-		let (staging, preview) = match prepared {
+		let (_staging, content_dir, preview) = match prepared {
 			Ok(prepared) => prepared,
 			Err(error) => {
 				transaction.error(error.to_string(), turbonone!());
@@ -548,7 +552,7 @@ pub fn publish(
 		{
 			let gma = GMAFile {
 				// TODO convert to GMAFile::new()
-				path: staging.0.join("gmpublisher.gma"),
+				path: content_dir.join("gmpublisher.gma"),
 				size: 0,
 				id: None,
 				metadata: Some(GMAMetadata::Standard {
@@ -573,7 +577,7 @@ pub fn publish(
 			}
 		}
 
-		let content_path = match ContentPath::new(staging.0.clone()) {
+		let content_path = match ContentPath::new(content_dir) {
 			Ok(content_path) => content_path,
 			Err(error) => {
 				transaction.error(error.to_string(), turbonone!());
