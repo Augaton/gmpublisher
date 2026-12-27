@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { Steam } from '../steam.js';
 	import { _ } from 'svelte-i18n';
 	import filesize from 'filesize';
@@ -122,7 +123,7 @@
 		{:else}
 			<div id="content">
 				<div id="sidebar">
-					<div class="extract-btn" on:click={chooseDestination}>{$_('extract')}</div>
+					<div class="extract-btn" use:clickable on:click={chooseDestination}>{$_('extract')}</div>
 					<div id="addon" class="hide-scroll">
 						<div><Addon previewing={true} workshopData={$promises[0]} installedData={$promises[1]} fallbackName={gma ? (gma.name ?? gma.extracted_name) : null}/></div>
 						{#if workshop}

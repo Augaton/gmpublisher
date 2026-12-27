@@ -1,11 +1,12 @@
 <script>
+	import { clickable } from '../clickable';
 	export let id;
 	export let activeItem;
 	export let click = null;
 	export let jobs = null;
 </script>
 
-<item class:active={$activeItem == id} on:click={() => { $activeItem = id; if (click) click(id) }}>
+<item use:clickable aria-current={$activeItem == id ? 'page' : null} class:active={$activeItem == id} on:click={() => { $activeItem = id; if (click) click(id) }}>
 	<span><slot></slot></span>
 	{#if jobs}
 		<div class="jobs" class:active={$jobs > 0}>{$jobs}</div>

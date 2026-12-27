@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import Icon from './Icon.svelte';
 	import { tippyFollow } from '../tippy.js';
 	import { _ } from 'svelte-i18n';
@@ -109,7 +110,7 @@
 			{/if}
 		</div>
 		{#if cancellable && !finished && !cancelled && !expired}
-			<div id="cancel" use:tippyFollow={$_('cancel')} on:click={cancel}><Icon name="Cross" id="cancel" stroke-width="3"/></div>
+			<div id="cancel" use:clickable={$_('cancel')} use:tippyFollow={$_('cancel')} on:click={cancel}><Icon name="Cross" id="cancel" stroke-width="3"/></div>
 		{/if}
 	</div>
 </div>

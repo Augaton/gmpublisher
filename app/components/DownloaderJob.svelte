@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import Icon from './Icon.svelte';
 	import Dead from "./Dead.svelte";
 	import { _ } from 'svelte-i18n';
@@ -39,7 +40,7 @@
 
 <tr>
 	<td class="controls">
-		<span on:click={cancelJob}><Icon name="Cross" size="1rem"/></span>
+		<span use:clickable={$_('cancel')} on:click={cancelJob}><Icon name="Cross" size="1rem"/></span>
 		<a target="_blank" href="https://steamcommunity.com/sharedfiles/filedetails/?id={job.ws_id}"><Icon name="LinkChain" size="1rem"/></a>
 	</td>
 	<td class="details">
@@ -86,7 +87,7 @@
 		{/if}
 	</td>
 	{#if job.type === JOB_TYPE_EXTRACT && job.transaction.finished}
-		<td class="progress finished" on:click={() => invoke('open', { path: job.path })}>
+		<td class="progress finished" use:clickable on:click={() => invoke('open', { path: job.path })}>
 			<div class="progress" style="width: calc(100% - .6rem)"></div>
 			<div class="pct">{$_('open').toLocaleUpperCase()}</div>
 		</td>

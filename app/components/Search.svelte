@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { _ } from 'svelte-i18n';
 	import Icon from './Icon.svelte';
 	import { invoke } from '@tauri-apps/api/core';
@@ -94,7 +95,7 @@
 	<div id="input-container">
 		<input type="text" id="search" placeholder={$_('search')} on:input={updateSearch} bind:this={searchInput}/>
 		{#if isSearching}
-			<span id="cancel-search" on:click={clearSearch}><Icon name="Cross" size="1rem"/></span>
+			<span id="cancel-search" use:clickable={$_('cancel')} on:click={clearSearch}><Icon name="Cross" size="1rem"/></span>
 		{:else}
 			<Icon name="Search" id="search-icon" size="1rem"/>
 		{/if}
@@ -104,7 +105,7 @@
 			<Loading size="1.5rem"/>
 		{:else if searchResults.length > 0}
 			{#each searchResults as result}
-				<div class="result" on:click={() => openResult(result[1])}>
+				<div class="result" use:clickable on:click={() => openResult(result[1])}>
 					{#if result[1].source === 'my_workshop'}
 						{#await Steam.getWorkshopAddon(result[1].association)}
 							<span class="image"><Loading/></span>

@@ -6,6 +6,7 @@
 </script>
 
 <script>
+	import { clickable } from '../clickable';
 	import Icon from '../components/Icon.svelte';
 	import { _ } from 'svelte-i18n';
 	import { invoke } from '@tauri-apps/api/core';
@@ -239,7 +240,7 @@
 
 <main class="hide-scroll">
 	<div id="top-controls">
-		<div id="download" class="icon-button" on:click={browseGMA} use:tippyFollow={$_('bulk_extract_gmas')}>
+		<div id="download" class="icon-button" use:clickable={$_('bulk_extract_gmas')} on:click={browseGMA} use:tippyFollow={$_('bulk_extract_gmas')}>
 			<Icon name="Folder" size="1.2rem"/>
 		</div>
 		<div id="download-input-container">
@@ -301,7 +302,7 @@
 				</table>
 			</div>
 			<div class="buttons">
-				<div class="btn" on:click={() => removeAll(downloadingJobs)}>{$_('remove_all')}</div>
+				<div class="btn" use:clickable on:click={() => removeAll(downloadingJobs)}>{$_('remove_all')}</div>
 			</div>
 		</div>
 
@@ -332,7 +333,7 @@
 										<div><img src="/img/dog_sleep.gif"/></div>
 										<div>{$_('waiting')}</div>
 										<!--<div class="tip">{$_('extraction_tip')}</div>-->
-										<div class="btn" on:click={openDestination}>{$_('set_destination')}</div>
+										<div class="btn" use:clickable on:click={openDestination}>{$_('set_destination')}</div>
 									</div>
 								</td>
 							</tr>
@@ -357,8 +358,8 @@
 				</table>
 			</div>
 			<div class="buttons">
-				<div class="btn" on:click={() => removeAll(extractingJobs)}>{$_('remove_all')}</div>
-				<div class="btn" on:click={openAll}>{$_('open_all')}</div>
+				<div class="btn" use:clickable on:click={() => removeAll(extractingJobs)}>{$_('remove_all')}</div>
+				<div class="btn" use:clickable on:click={openAll}>{$_('open_all')}</div>
 			</div>
 		</div>
 	</div>

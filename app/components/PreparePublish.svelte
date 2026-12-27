@@ -8,6 +8,7 @@
 </script>
 
 <script>
+	import { clickable } from '../clickable';
 	import { _ } from 'svelte-i18n';
 	import Modal from '../components/Modal.svelte';
 	import Icon from './Icon.svelte';
@@ -400,12 +401,12 @@
 		{/if}
 		<div id="icon-browse-container">
 			{#if gmaIconBase64 && !$updatingAddon}
-				<div id="icon-browse" on:click={removeIcon}><Icon name="Cross" size="1rem"/>{$_('remove_icon')}</div>
+				<div id="icon-browse" use:clickable on:click={removeIcon}><Icon name="Cross" size="1rem"/>{$_('remove_icon')}</div>
 			{:else}
-				<div id="icon-browse" on:click={browseIcon}><Icon name="Folder" size="1rem"/>{$_('browse')}</div>
+				<div id="icon-browse" use:clickable on:click={browseIcon}><Icon name="Folder" size="1rem"/>{$_('browse')}</div>
 			{/if}
 			{#if $updatingAddon && !isPublishing}
-				<div id="icon-publish" on:click={publishIcon} use:tippy={$_('publish_icon')} class:disabled={gmaIconPath == null}><Icon name="CloudUpload" size="1rem"/></div>
+				<div id="icon-publish" use:clickable={$_('publish_icon')} on:click={publishIcon} use:tippy={$_('publish_icon')} class:disabled={gmaIconPath == null}><Icon name="CloudUpload" size="1rem"/></div>
 			{/if}
 		</div>
 		<p>{$_('icon_instructions')}</p>
@@ -418,7 +419,7 @@
 
 		<div class="path-container" bind:this={pathInputContainer}>
 			<input type="text" class:error={pathFailMessage?.length > 0} bind:this={pathInput} id="path" placeholder={$_('addon_path')} required on:change={() => onPathChanged(pathInput.value, true)} value={pathValue}/>
-			<div class="browse icon-button" on:click={browseAddon}><Icon name="Folder" size="1rem"/></div>
+			<div class="browse icon-button" use:clickable={$_('browse')} on:click={browseAddon}><Icon name="Folder" size="1rem"/></div>
 		</div>
 
 		<span use:tippy={$updatingAddon ? $_('update_addon_title_via_steam') : null}>
@@ -466,7 +467,7 @@
 		</div>
 
 		{#if $updatingAddon}
-			<div id="publish-btn" on:click={publish} class:disabled={!readyForPublish || isPublishing} use:tippyFollow={$_('update_warning', { values: { title: $updatingAddon.title, id: $updatingAddon.id } })}>
+			<div id="publish-btn" use:clickable on:click={publish} class:disabled={!readyForPublish || isPublishing} use:tippyFollow={$_('update_warning', { values: { title: $updatingAddon.title, id: $updatingAddon.id } })}>
 				{#if isPublishing}
 					<Loading size="1.1rem"/>
 				{:else}
@@ -474,7 +475,7 @@
 				{/if}
 			</div>
 		{:else}
-			<div id="publish-btn" on:click={publish} class:disabled={!readyForPublish || isPublishing}>
+			<div id="publish-btn" use:clickable on:click={publish} class:disabled={!readyForPublish || isPublishing}>
 				{#if isPublishing}
 					<Loading size="1.1rem"/>
 				{:else}
@@ -517,10 +518,10 @@
 		</label>
 		<div class="hide-scroll">
 			{#each addonIgnoreGlobs as ignore}
-				<div class="addon" use:tippyFollow={$_('ignored_for_this_addon')} on:click={() => removeIgnore(ignore, true)}>{ignore}</div>
+				<div class="addon" use:clickable use:tippyFollow={$_('ignored_for_this_addon')} on:click={() => removeIgnore(ignore, true)}>{ignore}</div>
 			{/each}
 			{#each ignoreGlobs as ignore}
-				<div on:click={() => removeIgnore(ignore, false)}>{ignore}</div>
+				<div use:clickable on:click={() => removeIgnore(ignore, false)}>{ignore}</div>
 			{/each}
 			{#each window.DEFAULT_IGNORE_GLOBS as ignore}
 				<div class="default" use:tippyFollow={$_('ignored_for_convenience')}>{ignore}</div>

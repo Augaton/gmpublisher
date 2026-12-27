@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { getFileTypeInfo } from '../steam.js';
 	import { _ } from 'svelte-i18n';
 	import filesize from 'filesize';
@@ -151,7 +152,7 @@
 <main id="file-browser">
 	<div id="nav">
 		{#if browsePath}
-			<div id="up" class="control" on:click={goUp}><Icon name="ChevronUp" size="1rem"/></div>
+			<div id="up" class="control" use:clickable={$_('parent_folder')} on:click={goUp}><Icon name="ChevronUp" size="1rem"/></div>
 			<div id="path" class="select hide-scroll" bind:this={pathContainer}>
 				{#if browsing}
 					{browsePath.replace(/\\/g, '/')}{browsing.path.length > 0 ? '/' : ''}{browsing.path}
@@ -159,8 +160,8 @@
 					{browsePath.replace(/\\/g, '/')}
 				{/if}
 			</div>
-			<div id="copy" class="control" on:click={copy} use:tippyFollow={$_('copy_path')}><Icon name="Copy" size="1rem"/></div>
-			<div id="open" class="control" on:click={open} use:tippyFollow={$_('open_addon_location')}><Icon name="Folder" size="1rem"/></div>
+			<div id="copy" class="control" use:clickable={$_('copy_path')} on:click={copy} use:tippyFollow={$_('copy_path')}><Icon name="Copy" size="1rem"/></div>
+			<div id="open" class="control" use:clickable={$_('open_addon_location')} on:click={open} use:tippyFollow={$_('open_addon_location')}><Icon name="Folder" size="1rem"/></div>
 		{:else}
 			<div id="path" class="select hide-scroll" bind:this={pathContainer}>
 				<div style="text-align:center">{$_('file_browser')}</div>
@@ -170,7 +171,7 @@
 
 	<div id="entries" class="hide-scroll" class:background={background}>
 		{#if !browsePath && fileSelect}
-			<div id="file-select" on:click={selectFile}>
+			<div id="file-select" use:clickable on:click={selectFile}>
 				<div>
 					<Icon name="FolderAdd" size="4rem" stroke-width="1"/>
 					<div>{$_('file_browser_select')}</div>
@@ -190,7 +191,7 @@
 				<tbody>
 					{#each Object.entries(browsing.dirs) as [dir, entries]}
 						{#if dir !== "../"}
-							<tr on:click={browseDirectory} data-path={dir}>
+							<tr use:clickable on:click={browseDirectory} data-path={dir}>
 								<td><img use:tippyFollow={$_('file_types.folder')} src="/img/silkicons/folder.png" alt=""/></td>
 								<td>
 									{#if entries.shortcut}
@@ -205,7 +206,7 @@
 						{/if}
 					{/each}
 					{#each browsing.files as entry}
-						<tr on:click={() => openEntry(entry.path)}>
+						<tr use:clickable on:click={() => openEntry(entry.path)}>
 							<td><img class="icon" use:tippyFollow={entry.typeTip} src="/img/silkicons/{entry.icon}" alt=""/></td>
 							<td><span>{entry.name}</span></td>
 							<td><span>{entry.typeTip}</span></td>

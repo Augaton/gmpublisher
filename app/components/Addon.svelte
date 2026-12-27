@@ -7,6 +7,7 @@
 	import Dead from './Dead.svelte';
 	import { registerContext } from './ContextMenu.svelte';
 	import { onMount } from 'svelte';
+	import { clickable } from '../clickable';
 
 	// TODO merge workshop and gma promises?
 
@@ -50,11 +51,11 @@
 	}
 
 	let addonElement;
-	if (!newAddon && !previewing) {
-		onMount(() => {
-			registerContext(addonElement, workshop, installed, !!installedData);
-		});
-	}
+	onMount(() => {
+		if (previewing) return;
+		clickable(addonElement);
+		if (!newAddon) registerContext(addonElement, workshop, installed, !!installedData);
+	});
 
 	let addonPreviewLoading = true;
 	function addonPreviewLoaded() {
@@ -62,7 +63,7 @@
 	}
 </script>
 
-<main class="addon" class:previewing={previewing} on:click={e => onClick(e, workshop, installed)} bind:this={addonElement}>
+<main class="addon" class:previewing={previewing} on:click={e => onClick?.(e, workshop, installed)} bind:this={addonElement}>
 	<div id="card">
 		<div id="stats">
 			{#if newAddon}

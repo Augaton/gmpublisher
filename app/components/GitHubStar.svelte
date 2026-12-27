@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { onMount } from "svelte";
 	import Modal from './Modal.svelte';
 	import { _ } from 'svelte-i18n';
@@ -31,7 +32,7 @@
 	<Logo/>
 	<h2>{$_('enjoying_gmpublisher')}<img src="/img/dog.gif"/></h2>
 	<p><span bind:this={star}>{$_('github_star_plz_i_need_a_job_maybe')}</span><br><span bind:this={gluaEnhanced}>{$_('vscode_glua_enhanced')}</span></p>
-	<div class="btn" on:mousedown={pissOff} on:click={pissOff}>Piss off</div>
+	<div class="btn" use:clickable on:mousedown={pissOff} on:click={pissOff}>Piss off</div>
 </Modal>
 
 <style>
