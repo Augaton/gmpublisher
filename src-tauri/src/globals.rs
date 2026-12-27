@@ -67,9 +67,6 @@ pub(super) fn init_globals() {
 	println!("Initializing AppData...");
 	lazy_static::initialize(&APP_DATA);
 
-	println!("Initializing Transactions...");
-	crate::transactions::init();
-
 	rayon::spawn(|| {
 		println!("Initializing Game Addons...");
 		lazy_static::initialize(&GAME_ADDONS);

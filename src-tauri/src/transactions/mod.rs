@@ -1,17 +1,18 @@
-mod websocket;
+mod messages;
 
 use lazy_static::lazy_static;
 use parking_lot::RwLock;
 use rayon::ThreadPool;
 use serde::Serialize;
 use std::sync::{
-	atomic::{AtomicBool, AtomicU32, Ordering},
+	atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
 	Arc, Weak,
 };
+use tauri::ipc::Channel;
 
 use crate::dprintln;
 
-use self::websocket::{TransactionMessage, TransactionServer};
+use self::messages::{Messages, TransactionMessage};
 
 lazy_static! {
 	static ref TRANSACTIONS: Transactions = Transactions::init();
@@ -21,7 +22,7 @@ lazy_static! {
 pub struct Transactions {
 	inner: RwLock<Vec<TransactionRef>>,
 	id: AtomicU32,
-	websocket: Option<TransactionServer>,
+	messages: Messages,
 }
 impl std::ops::Deref for Transactions {
 	type Target = RwLock<Vec<TransactionRef>>;
@@ -34,7 +35,7 @@ impl Transactions {
 		Transactions {
 			inner: RwLock::new(Vec::new()),
 			id: AtomicU32::new(0),
-			websocket: if *crate::cli::CLI_MODE { None } else { TransactionServer::init().ok() },
+			messages: Messages::default(),
 		}
 	}
 
@@ -81,9 +82,10 @@ impl PartialEq for TransactionRef {
 }
 impl Eq for TransactionRef {}
 
+/// In steps of 0.1%, as each one is a message to the interface. 100% is 10000.
 #[inline(always)]
 fn progress_as_int(progress: f64) -> u16 {
-	u16::min((progress * 10000.) as u16, 10000)
+	u16::min((progress * 1000.) as u16, 1000) * 10
 }
 
 pub type Transaction = Arc<TransactionInner>;
@@ -91,6 +93,8 @@ pub type Transaction = Arc<TransactionInner>;
 pub struct TransactionInner {
 	pub id: u32,
 	aborted: AtomicBool,
+	/// The progress that the interface shows, which only goes backwards when it is reset
+	progress: AtomicU16,
 }
 impl TransactionInner {
 	fn emit(&self, message: TransactionMessage) {
@@ -103,15 +107,14 @@ impl TransactionInner {
 			return;
 		}
 
-		if let Some(ref websocket) = TRANSACTIONS.websocket {
-			websocket.send(message);
-		} else {
-			TransactionServer::send_tauri_event(message);
-		}
+		TRANSACTIONS.messages.send(message);
 	}
 
-	fn abort(&self) {
-		self.aborted.store(true, Ordering::Release);
+	/// Returns false if the transaction was already over, in which case the interface no longer follows it
+	fn abort(&self) -> bool {
+		if self.aborted.swap(true, Ordering::AcqRel) {
+			return false;
+		}
 
 		let id = self.id;
 		TRANSACTIONS_SLAVE.spawn(move || {
@@ -120,6 +123,7 @@ impl TransactionInner {
 				transactions.remove(pos);
 			}
 		});
+		true
 	}
 
 	pub fn data<D: Serialize + Send + 'static>(&self, data: D) {
@@ -134,28 +138,25 @@ impl TransactionInner {
 		if self.aborted() {
 			dprintln!("Tried to progress an aborted transaction!");
 		} else {
-			self.emit(TransactionMessage::Progress(self.id, progress_as_int(progress)));
-		}
-	}
-
-	pub fn progress_incr(&self, progress: f64) {
-		if self.aborted() {
-			dprintln!("Tried to progress an aborted transaction!");
-		} else {
-			self.emit(TransactionMessage::IncrProgress(self.id, progress_as_int(progress)));
+			let progress = progress_as_int(progress);
+			if self.progress.fetch_max(progress, Ordering::AcqRel) < progress {
+				self.emit(TransactionMessage::Progress(self.id, progress));
+			}
 		}
 	}
 
 	pub fn progress_reset(&self) {
 		if self.aborted() {
 			dprintln!("Tried to reset the progress of an aborted transaction!");
-		} else {
-			self.emit(TransactionMessage::ResetProgress(self.id));
+		} else if self.progress.swap(0, Ordering::AcqRel) != 0 {
+			self.emit(TransactionMessage::ResetProgress((self.id,)));
 		}
 	}
 
 	pub fn error<S: Into<String>, D: Serialize + Send + 'static>(&self, msg: S, data: D) {
-		self.abort();
+		if !self.abort() {
+			return;
+		}
 
 		let (msg, data) = (msg.into(), json!(data));
 		if !*crate::cli::CLI_MODE {
@@ -165,9 +166,9 @@ impl TransactionInner {
 	}
 
 	pub fn finished<D: Serialize + Send + 'static>(&self, data: D) {
-		debug_assert!(!self.aborted(), "Tried to finish an aborted transaction!");
-		self.abort();
-		self.emit(TransactionMessage::Finished(self.id, json!(data)));
+		if self.abort() {
+			self.emit(TransactionMessage::Finished(self.id, json!(data)));
+		}
 	}
 
 	pub fn cancel(&self) {
@@ -182,7 +183,6 @@ impl Drop for TransactionInner {
 	fn drop(&mut self) {
 		if !self.aborted() {
 			self.error("ERR_UNKNOWN", turbonone!());
-			self.abort();
 
 			#[cfg(debug_assertions)]
 			println!("{:#?}", backtrace::Backtrace::new());
@@ -198,14 +198,11 @@ impl serde::Serialize for TransactionInner {
 	}
 }
 
-pub fn init() {
-	lazy_static::initialize(&TRANSACTIONS);
-}
-
 pub fn new() -> Transaction {
 	let transaction = Arc::new(TransactionInner {
 		id: TRANSACTIONS.id.fetch_add(1, Ordering::SeqCst),
 		aborted: AtomicBool::new(false),
+		progress: AtomicU16::new(0),
 	});
 
 	{
@@ -235,6 +232,6 @@ pub fn cancel_transaction(id: u32) {
 }
 
 #[tauri::command]
-pub fn websocket() -> Option<u16> {
-	TRANSACTIONS.websocket.as_ref().map(|socket| socket.port)
+pub fn transaction_channel(channel: Channel<TransactionMessage>) {
+	TRANSACTIONS.messages.connect(channel);
 }

@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { writable } from 'svelte/store';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { _ } from 'svelte-i18n';
+import { get, writable } from 'svelte/store';
 
 let transactions = {};
 
@@ -102,18 +102,14 @@ class Transaction {
 		return this;
 	}
 
-	cancel(fromBackend) {
+	cancel() {
 		if (this.cancelled || this.finished || !this.cancellable) return;
 
 		this.cancelled = true;
 		this.emit({ cancelled: true });
 		delete transactions[this.id];
 
-		if (!fromBackend) {
-			invoke('cancel_transaction', {
-				id: this.id
-			});
-		}
+		invoke('cancel_transaction', { id: this.id });
 
 		return this;
 	}
@@ -162,7 +158,16 @@ class Transaction {
 	}
 }
 
-let transactionEvents = {};
+const transactionEvents = {
+	ResetProgress: ([ transaction ]) => transaction.setProgress(0),
+	Progress: ([ transaction, progress ]) => {
+		if (progress > (transaction.progressInt ?? 0)) transaction.setProgress(progress);
+	},
+	Finished: ([ transaction, data ]) => transaction.setFinished(data),
+	Error: ([ transaction, msg, data ]) => transaction.setError(msg, data),
+	Status: ([ transaction, msg ]) => transaction.setStatus(msg),
+	Data: ([ transaction, data ]) => transaction.setData(data),
+};
 function fireTransactionEvent(event, data) {
 	transactionEvents[event](data);
 }
@@ -176,112 +181,14 @@ function receiveTransactionEvent(event, data) {
 		orphanQueue.push([event, data]);
 	}
 }
-function transactionEvent(event, callback) {
-	transactionEvents[event] = callback;
-	listen('Transaction' + event, ({ payload: data }) => {
-		receiveTransactionEvent(event, data);
-	});
+
+const channel = new Channel();
+channel.onmessage = ({ event, data }) => receiveTransactionEvent(event, data);
+invoke('transaction_channel', { channel });
+
+/** Warns about the extracted files of a type that the Workshop doesn't allow, such as programs */
+function describeUnexpectedFiles({ unexpectedFiles }) {
+	return get(_)('unexpected_files', { values: { n: unexpectedFiles.length, file: unexpectedFiles[0] } });
 }
-
-transactionEvent('ResetProgress', ([ transaction ]) => {
-	transaction.setProgress(0);
-});
-
-transactionEvent('Progress', ([ transaction, progress ]) => {
-	if (progress > (transaction.progressInt ?? 0)) transaction.setProgress(progress);
-});
-
-transactionEvent('Cancelled', ([ transaction ]) => {
-	//console.log('transactionCancelled', transaction);
-	transaction.cancel(true);
-});
-
-transactionEvent('Finished', ([ transaction, data ]) => {
-	//console.log('transactionFinished', transaction, data);
-	transaction.setFinished(data);
-});
-
-transactionEvent('Error', ([ transaction, msg, data ]) => {
-	//console.log('transactionError', transaction, msg, data);
-	transaction.setError(msg, data);
-});
-
-transactionEvent('Status', ([ transaction, msg ]) => {
-	//console.log('transactionStatus', transaction, msg);
-	transaction.setStatus(msg);
-});
-
-transactionEvent('Data', ([ transaction, data ]) => {
-	//console.log('transactionData', data);
-	transaction.setData(data);
-});
-
-invoke('websocket').then(port => {
-	const decoder = new TextDecoder('utf-8');
-	const read_nt_string = (byteOffset, view, json) => {
-		let start = byteOffset;
-		if (json) {
-			if (view.getUint8(start++) === 0) return [null, start];
-		}
-		const bytes = new Uint8Array(view.buffer);
-		const end = bytes.indexOf(0, start);
-		const str = decoder.decode(bytes.subarray(start, end));
-		return [json ? JSON.parse(str) : str, end + 1];
-	};
-	const read_json = (byteOffset, view) => {
-		return read_nt_string(byteOffset, view, true);
-	};
-
-	const socket = new WebSocket('ws://localhost:' + port, 'gmpublisher');
-	socket.binaryType = 'arraybuffer';
-	socket.addEventListener('message', event => {
-        const view = new DataView(event.data);
-		const message = view.getUint8(0);
-        const id = view.getUint32(1);
-
-		switch(message) {
-			case 0:
-			{
-				const [data, _] = read_json(5, view);
-				receiveTransactionEvent('Finished', [id, data]);
-			}
-			break;
-
-			case 1:
-			{
-				const [msg, i] = read_nt_string(5, view);
-				const [data, _] = read_json(i, view);
-				receiveTransactionEvent('Error', [id, msg, data]);
-			}
-			break;
-
-			case 2:
-			{
-				const [data, _] = read_json(5, view);
-				receiveTransactionEvent('Data', [id, data]);
-			}
-			break;
-
-			case 3:
-			{
-				const [status, _] = read_nt_string(5, view);
-				receiveTransactionEvent('Status', [id, status]);
-			}
-			break;
-
-			case 4:
-			receiveTransactionEvent('Progress', [id, view.getUint16(5)]);
-			break;
-
-			case 5:
-			receiveTransactionEvent('IncrProgress', [id, view.getUint16(5)]);
-			break;
-
-			case 6:
-			receiveTransactionEvent('ResetProgress', [id]);
-			break;
-		}
-	});
-});
 
 export { Transaction, tasks, taskHeight, tasksMax }

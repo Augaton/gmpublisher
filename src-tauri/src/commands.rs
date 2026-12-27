@@ -56,7 +56,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
 		crate::webview::error,
 		crate::webview::info,
 		crate::webview::warn,
-		crate::transactions::websocket,
+		crate::transactions::transaction_channel,
 		crate::transactions::cancel_transaction,
 		crate::appdata::update_settings,
 		crate::appdata::validate_gmod,
