@@ -234,7 +234,7 @@ impl GameAddons {
 
 			*pages = pages_heap.into_sorted_vec();
 
-			search!().add_bulk(&pages);
+			search!().set_installed(pages.iter().map(|addon| &**addon));
 
 			println!("Discovered {} addons", paths.len());
 

@@ -6,7 +6,6 @@ const WAITING_COMMANDS: &[&str] = &[
 	"browse_installed_addons",
 	"browse_my_workshop",
 	"browse_subscribed_addons",
-	"full_search",
 	"get_current_user",
 	"get_installed_addon",
 	"get_steam_user",
@@ -55,8 +54,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
 		crate::gma::preview::extract_preview_gma,
 		crate::gma::extract::extract_gma,
 		crate::search::search,
-		crate::search::search_channel,
-		crate::search::full_search,
 	];
 
 	// This weirdness is needed because when gmpublisher was written,
