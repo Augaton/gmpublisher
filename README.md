@@ -56,8 +56,31 @@ Extract the ZIP file and run `gmpublisher`. You need glibc 2.35 or later, GTK 3 
 * Analyze which addons are taking up the most disk space using the addon size analyzer treemap
 * Supports legacy SteamPipe addons and old GMA versions
 * Works without an Internet connection
-* CLI interface
+* [Command line](#command-line), to update addons and extract GMA files from scripts
 * (Windows) .GMA file type association for quick extraction
+
+## Command line
+
+Update one of your addons:
+
+```sh
+gmpublisher --update 123456789 --in path/to/addon --changes "Fixed a bug" --icon path/to/icon.png
+```
+
+* The number is at the end of the address of the addon's Workshop page.
+* `--changes` and `--icon` are optional. The title, description, type and tags of the addon don't change.
+* Steam has to be running, with the account that owns the addon.
+* The files to ignore are those chosen in the app, in the settings and for this addon.
+
+Extract a GMA file, by default to the temporary folder:
+
+```sh
+gmpublisher --extract path/to/addon.gma --out path/to/folder
+```
+
+The exit code is 0 if it worked, and 1 or 2 otherwise.
+
+On Windows, use the path to `gmpublisher.exe`. A `.bat` script waits for it to finish, but PowerShell doesn't unless you use `Start-Process -Wait`. On macOS, the program is `gmpublisher.app/Contents/MacOS/gmpublisher`.
 
 ## Languages
 
