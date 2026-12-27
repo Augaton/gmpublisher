@@ -194,6 +194,12 @@ impl GMAFile {
 	}
 }
 
+/// Whether an entry can be opened with its default application.
+/// A GMA can contain anything, and opening a program would run it, so only the file types allowed on the Workshop are.
+fn is_safe_to_open(entry_path: &str) -> bool {
+	whitelist::check(&entry_path.to_lowercase())
+}
+
 pub trait ExtractGMAImmut {
 	fn extract(
 		&self,
@@ -337,11 +343,13 @@ impl ExtractGMAImmut for GMAFile {
 				transaction.error(error.to_string(), turbonone!());
 			}
 		} else if !transaction.aborted() {
+			transaction.finished(path.to_owned());
 			if open_after_extract {
-				transaction.finished(path.to_owned());
-				crate::path::open(path);
-			} else {
-				transaction.finished(path);
+				if is_safe_to_open(&entry_path) {
+					crate::path::open(path);
+				} else {
+					crate::path::open_file_location(path);
+				}
 			}
 		}
 
@@ -441,6 +449,16 @@ mod tests {
 		assert_eq!(gma.entries.unwrap().len(), 2);
 		assert!(corrupted.is_err());
 		assert!(matches!(cancelled, Err(GMAError::Cancelled)));
+	}
+
+	#[test]
+	fn programs_are_not_safe_to_open() {
+		for path in ["lua/autorun/a.lua", "LUA/A.LUA", "materials/a.png"] {
+			assert!(is_safe_to_open(path), "{}", path);
+		}
+		for path in ["lua/readme.txt.exe", "lua/a.LNK", "lua/a.lua.bat", "lua/a.exe.", "setup.exe", "a.desktop"] {
+			assert!(!is_safe_to_open(path), "{}", path);
+		}
 	}
 
 	#[test]
