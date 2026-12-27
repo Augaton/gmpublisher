@@ -132,7 +132,7 @@ fn update(id: PublishedFileId, content_path: PathBuf, changes: Option<String>, i
 	};
 
 	match verify_whitelist(content_path.clone(), addon_ignore.clone()) {
-		Ok((files, _)) => {
+		Ok((files, ..)) => {
 			std::println!("Updating {} ({}) with {} files", item.title, id.0, files.len());
 		}
 		Err(error) => {

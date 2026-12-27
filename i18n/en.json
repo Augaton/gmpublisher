@@ -231,6 +231,8 @@
 	"ignored_for_convenience": "This file pattern is ignored by default for your convenience.",
 	"ignored_for_this_addon": "This file pattern is only ignored for this addon.",
 	"this_addon_only": "This addon only",
+	"uncompressed_textures": "Uncompressed textures: {n} (about {size} to save)",
+	"uncompressed_textures_hint": "Save them as DXT1, or as DXT5 if they are transparent. Normal maps can lose quality, so check them in game.",
 	"file_browser": "File Browser",
 	"file_browser_select": "Drop a file here or click to browse",
 	"no_files_found": "No files found",
