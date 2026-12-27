@@ -265,5 +265,10 @@
 	"decompressing": "Descomprimindo {progress}",
 	"reading_metadata": "Lendo metadados",
 
-	"publish_icon": "Publicar novo ícone (NÃO atualizará o addon)"
+	"publish_icon": "Publicar novo ícone (NÃO atualizará o addon)",
+
+	"unpublished_changes": "Alterações não publicadas",
+	"unexpected_files": "Concluído, mas {n} arquivos são de um tipo que a Oficina não permite, como {file}",
+	"parent_folder": "Pasta superior",
+	"drop_files": "Solte uma pasta de addon para publicá-la, ou arquivos GMA para extraí-los"
 }

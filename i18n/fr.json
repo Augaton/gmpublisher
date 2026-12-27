@@ -274,5 +274,10 @@
 
 	"publish_icon": "Publier une nouvelle icône (ne mettra PAS l'addon à jour)",
 
-	"copy_path": "Copier le chemin"
+	"copy_path": "Copier le chemin",
+
+	"unpublished_changes": "Modifications non publiées",
+	"unexpected_files": "Terminé, mais {n} fichiers sont d'un type interdit sur le Workshop, comme {file}",
+	"parent_folder": "Dossier parent",
+	"drop_files": "Déposez un dossier d'addon pour le publier, ou des fichiers GMA pour les extraire"
 }

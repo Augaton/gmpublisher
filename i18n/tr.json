@@ -268,5 +268,10 @@
 
 	"publish_icon": "Yeni Resim Yayınla (Eklentiyi Güncellemeyecek)",
 
-	"copy_path": "Dosya Yolunu Kopyala"
+	"copy_path": "Dosya Yolunu Kopyala",
+
+	"unpublished_changes": "Yayınlanmamış değişiklikler",
+	"unexpected_files": "Bitti, ancak {n} dosya Atölye'de izin verilmeyen bir türde, örneğin {file}",
+	"parent_folder": "Üst Klasör",
+	"drop_files": "Yayınlamak için bir eklenti klasörü, çıkarmak için GMA dosyaları bırakın"
 }

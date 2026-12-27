@@ -268,5 +268,10 @@
 
 	"publish_icon": "更新图标（不会更新模组）",
 
-    "copy_path": "复制路径"
+    "copy_path": "复制路径",
+
+	"unpublished_changes": "有未发布的更改",
+	"unexpected_files": "已完成，但有 {n} 个文件的类型不被创意工坊允许，例如 {file}",
+	"parent_folder": "上级文件夹",
+	"drop_files": "拖放插件文件夹即可发布，拖放 GMA 文件即可解压"
 }

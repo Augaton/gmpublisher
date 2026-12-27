@@ -265,5 +265,10 @@
 	"decompressing": "Dekompresseren {progress}",
 	"reading_metadata": "Metadata Lezen",
 
-	"publish_icon": "Nieuwe Icoon Publiceren (Zal de addon NIET updaten)"
+	"publish_icon": "Nieuwe Icoon Publiceren (Zal de addon NIET updaten)",
+
+	"unpublished_changes": "Niet-gepubliceerde wijzigingen",
+	"unexpected_files": "Klaar, maar {n} bestanden zijn van een type dat de Workshop niet toestaat, zoals {file}",
+	"parent_folder": "Bovenliggende map",
+	"drop_files": "Sleep een addonmap hierheen om hem te publiceren, of GMA-bestanden om ze uit te pakken"
 }
