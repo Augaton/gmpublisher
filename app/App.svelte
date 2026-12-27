@@ -5,6 +5,7 @@
 	import NavSidebar, { pages, activeItem } from './components/NavSidebar.svelte';
 	import GitHubStar from './components/GitHubStar.svelte';
 	import ContextMenuContainer from './components/ContextMenuContainer.svelte';
+	import FileDrop from './components/FileDrop.svelte';
 </script>
 
 <main>
@@ -12,6 +13,8 @@
 	<TasksOverlay/>
 
 	<ContextMenuContainer/>
+
+	<FileDrop/>
 
 	<Navbar/>
 
@@ -35,33 +38,6 @@
 </main>
 
 <style>
-	/*
-	#file-drop {
-		position: absolute;
-		top: 0;
-		left: 0;
-		width: 100%;
-		height: 100%;
-		opacity: 0;
-		display: flex;
-		justify-content: center;
-		align-items: center;
-		background-color: rgba(0,0,0,.4);
-		backdrop-filter: grayscale(0) blur(0px);
-		pointer-events: none;
-		-webkit-pointer-events: none;
-		transition: opacity .25s;
-		z-index: 9999;
-	}
-	:global(body.file-drop #file-drop) {
-		opacity: 1 !important;
-		backdrop-filter: grayscale(.5) blur(1px) !important;
-	}
-	#file-drop :global(.icon) {
-		width: min(50vw, 50vh);
-	}
-	*/
-
 	main {
 		width: 100%;
 		height: 100%;

@@ -2,6 +2,9 @@
 	// What is being published or waiting in the queue: the ids of the addons, or the paths of the new ones
 	export const publishing = writable([]);
 	export const remountAddonScroller = writable(false);
+	export const newAddonRequested = writable(false);
+	// What to do with a file or a folder dropped on the form, if it is open
+	export const openForm = writable(null);
 </script>
 
 <script>
@@ -19,7 +22,7 @@
 	import Loading from './Loading.svelte';
 	import { translateError } from '../i18n';
 	import { Steam } from '../steam';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 
 	export let updatingAddon = null;
 	export let preparePublish;
@@ -137,6 +140,22 @@
 			checkForm(false);
 		}
 	}
+
+	function dropped(path, isDirectory) {
+		if (isDirectory) {
+			onPathChanged(path, true);
+		} else {
+			chooseIcon(path);
+		}
+	}
+	let wasOpen = false;
+	$: if ($preparePublish !== wasOpen) {
+		wasOpen = $preparePublish;
+		$openForm = wasOpen ? dropped : null;
+	}
+	onDestroy(() => {
+		if (wasOpen) $openForm = null;
+	});
 
 	let tagChoiceContainer;
 	let chosenAddonTags = [null, null, null];

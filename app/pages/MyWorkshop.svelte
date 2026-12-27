@@ -3,7 +3,7 @@
 	import AddonScroller from '../components/AddonScroller.svelte';
 	import { _ } from 'svelte-i18n';
 	import { writable } from 'svelte/store';
-	import PreparePublish, { remountAddonScroller } from '../components/PreparePublish.svelte';
+	import PreparePublish, { newAddonRequested, remountAddonScroller } from '../components/PreparePublish.svelte';
 	import { afterUpdate } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 
@@ -25,6 +25,12 @@
 	function togglePreparePublish() {
 		$updatingAddon = null;
 		$preparePublish = !$preparePublish;
+	}
+
+	$: if ($newAddonRequested) {
+		$newAddonRequested = false;
+		$updatingAddon = null;
+		$preparePublish = true;
 	}
 
 	async function editPublishedAddon(_, addon) {
