@@ -132,19 +132,31 @@ impl Default for Settings {
 impl Settings {
 	pub fn init() -> Settings {
 		println!("Initializing Settings...");
-		match Settings::load(false) {
-			Ok(settings) => settings,
-			Err(_) => Settings::default(),
-		}
+		Settings::load(&APP_SETTINGS_PATH)
 	}
 
-	fn load(sanitize: bool) -> Result<Settings, anyhow::Error> {
-		let contents = fs::read_to_string(&*APP_SETTINGS_PATH)?;
-		let mut settings: Settings = serde_json::de::from_str(&contents)?;
-		if sanitize {
-			settings.sanitize();
+	/// Falls back to the default settings if the file can't be read, after making a copy of it: the next save overwrites it.
+	fn load(path: &Path) -> Settings {
+		let error = match fs::read(path) {
+			Ok(contents) => match serde_json::de::from_slice(&contents) {
+				Ok(settings) => return settings,
+				Err(error) => error.to_string(),
+			},
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
+			Err(error) => error.to_string(),
+		};
+
+		let backup = path.with_extension("unreadable.json");
+		match fs::copy(path, &backup) {
+			Ok(_) => {
+				eprintln!("Failed to read the settings ({}), they were copied to {}", error, backup.display());
+			}
+			Err(copy_error) => {
+				eprintln!("Failed to read the settings ({}) and to copy them ({})", error, copy_error);
+			}
 		}
-		Ok(settings)
+
+		Settings::default()
 	}
 
 	pub fn save(&self) -> Result<(), anyhow::Error> {
@@ -375,7 +387,10 @@ impl<R: tauri::Runtime> tauri::plugin::Plugin<R> for Plugin {
 pub fn update_settings(mut settings: Settings) -> bool {
 	settings.sanitize();
 
-	ignore! { settings.save() };
+	let saved = settings.save();
+	if let Err(ref error) = saved {
+		eprintln!("Failed to save the settings: {}", error);
+	}
 
 	let rediscover_addons = app_data!().settings.read().gmod != settings.gmod;
 
@@ -388,7 +403,7 @@ pub fn update_settings(mut settings: Settings) -> bool {
 
 	webview_emit!("UpdateAppData", &*crate::APP_DATA);
 
-	true
+	saved.is_ok()
 }
 
 #[tauri::command]
@@ -495,6 +510,36 @@ mod tests {
 		assert_eq!(left, 1);
 		assert!(failed.is_err());
 		assert!(!kept);
+	}
+
+	#[test]
+	fn unreadable_settings_are_backed_up() {
+		let dir = std::env::temp_dir().join(format!("gmpublisher_test_unreadable_{}", std::process::id()));
+		let path = dir.join("settings.json");
+		let backup = dir.join("settings.unreadable.json");
+
+		fs::create_dir_all(&dir).unwrap();
+
+		// There is nothing to back up on the first launch
+		assert!(Settings::load(&path).ignore_globs.is_empty());
+		assert!(!backup.exists());
+
+		let settings = Settings {
+			ignore_globs: vec!["*.md".to_string()],
+			..Default::default()
+		};
+		settings.save_to(&path).unwrap();
+
+		let loaded = Settings::load(&path);
+		assert_eq!(loaded.ignore_globs, settings.ignore_globs);
+		assert!(!backup.exists());
+
+		let truncated = fs::read(&path).unwrap()[..40].to_vec();
+		fs::write(&path, &truncated).unwrap();
+		assert!(Settings::load(&path).ignore_globs.is_empty());
+		assert_eq!(fs::read(&backup).unwrap(), truncated);
+
+		fs::remove_dir_all(dir).unwrap();
 	}
 
 	#[test]
