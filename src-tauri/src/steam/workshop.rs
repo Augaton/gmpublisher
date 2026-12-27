@@ -1,22 +1,16 @@
 use serde::Serialize;
 use std::{
-	cell::RefCell,
-	collections::{HashMap, HashSet, VecDeque},
+	collections::{HashMap, HashSet},
 	ops::DerefMut,
 	path::PathBuf,
-	sync::{
-		atomic::{AtomicBool, Ordering},
-		Arc,
-	},
+	sync::mpsc,
 };
 
-use steamworks::{PublishedFileId, QueryResult, QueryResults, SteamError, SteamId};
+use steamworks::{PublishedFileId, QueryResult, QueryResults, SteamError, SteamId, UserList, UserListOrder};
 
-use parking_lot::Mutex;
+use super::{users::SteamUser, wait_answer, Steam, ANSWER_TIMEOUT, RESULTS_PER_PAGE};
 
-use super::{users::SteamUser, Steam};
-
-use crate::{main_thread_forbidden, webview::Addon, GMOD_APP_ID};
+use crate::{webview::Addon, GMOD_APP_ID};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +72,15 @@ impl From<PublishedFileId> for WorkshopItem {
 		}
 	}
 }
+impl WorkshopItem {
+	/// `None` if Steam doesn't show this item, for example because it was deleted.
+	fn from_results(results: &QueryResults<'_>, i: u32) -> Option<Self> {
+		let mut item: WorkshopItem = results.get(i)?.into();
+		item.preview_url = results.preview_url(i);
+		item.subscriptions = results.statistic(i, steamworks::UGCStatisticType::Subscriptions).unwrap_or(0);
+		Some(item)
+	}
+}
 impl PartialEq for WorkshopItem {
 	fn eq(&self, other: &Self) -> bool {
 		if self.time_created == 0 {
@@ -126,103 +129,71 @@ impl Ord for WorkshopItem {
 	}
 }
 
-#[derive(derive_more::Deref)]
-struct FetcherBacklog(RefCell<VecDeque<PublishedFileId>>);
-unsafe impl Sync for FetcherBacklog {}
-lazy_static! {
-	static ref FETCHER_BACKLOG: FetcherBacklog = FetcherBacklog(RefCell::new(VecDeque::new()));
-	static ref FETCHER_NEXT: AtomicBool = AtomicBool::new(false);
-}
 impl Steam {
 	pub fn workshop_fetcher() {
 		loop {
-			steam!().workshop.write(|workshop| {
-				if workshop.1.is_empty() {
-					FETCHER_NEXT.store(true, Ordering::Release);
-					return;
-				} else {
-					FETCHER_NEXT.store(false, Ordering::Release);
-				}
-
-				let mut backlog = FETCHER_BACKLOG.borrow_mut();
-
-				backlog.reserve(workshop.1.len());
-				for data in std::mem::take(&mut workshop.1) {
-					backlog.push_back(data);
-				}
-
-				while !backlog.is_empty() {
-					let backlog_len = backlog.len();
-					let mut queue = backlog.split_off((steamworks::RESULTS_PER_PAGE as usize).min(backlog_len));
-					std::mem::swap(&mut queue, &mut *backlog);
-
-					let queue: Vec<PublishedFileId> = queue.into();
-
-					let next = Arc::new(AtomicBool::new(false));
-					let next_ref = next.clone();
-
-					search!().reserve(queue.len());
-
-					steam!()
-						.client()
-						.ugc()
-						.query_items(queue.to_owned())
-						.unwrap()
-						.allow_cached_response(600)
-						.fetch(move |results: Result<QueryResults<'_>, SteamError>| {
-							if let Ok(results) = results {
-								search!().dirty();
-								let search_installed_addons = search!().installed_addons.write();
-
-								for (i, item) in results.iter().enumerate() {
-									let item = Addon::from(if let Some(item) = item {
-										let mut item: WorkshopItem = item.into();
-										item.preview_url = results.preview_url(i as u32);
-										item.subscriptions = results.statistic(i as u32, steamworks::UGCStatisticType::Subscriptions).unwrap_or(0);
-
-										if let Ok(pos) = search_installed_addons.binary_search_by(|x| match &x.source {
-											crate::search::SearchItemSource::InstalledAddons(_, id) => id.as_ref().unwrap().cmp(&item.id),
-											_ => unreachable!(),
-										}) {
-											let search_item = &search_installed_addons[pos];
-											if search_item.label() != item.title {
-												let terms = unsafe { &mut *search_item.terms.get() };
-												let label = unsafe { &mut *search_item.label.get() };
-												terms.push(std::mem::take(label));
-												*label = item.title.to_owned();
-											}
-										}
-
-										item
-									} else {
-										WorkshopItem::from(queue[i])
-									});
-
-									steam!().workshop_channel.data(item);
-								}
-							} else {
-								steam!().workshop.write(move |workshop| {
-									for id in queue.into_iter() {
-										workshop.0.remove(&id);
-									}
-								});
-							}
-							next_ref.store(true, Ordering::Release);
-						});
-
-					while !next.load(Ordering::Acquire) {
-						steam!().run_callbacks();
-					}
-				}
-
-				FETCHER_NEXT.store(true, Ordering::Release);
-			});
-
 			sleep_ms!(50);
-			while !FETCHER_NEXT.load(Ordering::Acquire) {
-				sleep_ms!(50);
+
+			if !steam!().connected() {
+				continue;
+			}
+
+			let ids: Vec<PublishedFileId> = {
+				let queue = &mut steam!().workshop.write_sync().1;
+				let page = queue.len().min(RESULTS_PER_PAGE);
+				queue.drain(..page).collect()
+			};
+			if ids.is_empty() {
+				continue;
+			}
+
+			if let Err(error) = steam!().fetch_workshop_page(&ids) {
+				// The interface asks for each item only once, and is still waiting for these
+				eprintln!("[Steam] Failed to fetch {} Workshop items, retrying: {}", ids.len(), error);
+				steam!().workshop.write_sync().1.extend(ids);
+				sleep!(5);
 			}
 		}
+	}
+
+	fn fetch_workshop_page(&'static self, ids: &[PublishedFileId]) -> Result<(), SteamError> {
+		let (tx, rx) = mpsc::channel();
+		let count = ids.len() as u32;
+		self.client()
+			.ugc()
+			.query_items(ids.to_vec())
+			.map_err(|_| SteamError::Generic)?
+			.allow_cached_response(600)
+			.fetch(move |results: Result<QueryResults<'_>, SteamError>| {
+				let items = results.map(|results| (0..count).map(|i| WorkshopItem::from_results(&results, i)).collect::<Vec<_>>());
+				let _ = tx.send(items);
+			});
+		let items = wait_answer(&rx, ANSWER_TIMEOUT)?;
+
+		search!().reserve(items.len());
+		search!().dirty();
+		let search_installed_addons = search!().installed_addons.write();
+
+		for (item, id) in items.into_iter().zip(ids) {
+			if let Some(item) = &item {
+				if let Ok(pos) = search_installed_addons.binary_search_by(|x| match &x.source {
+					crate::search::SearchItemSource::InstalledAddons(_, id) => id.as_ref().unwrap().cmp(&item.id),
+					_ => unreachable!(),
+				}) {
+					let search_item = &search_installed_addons[pos];
+					if search_item.label() != item.title {
+						let terms = unsafe { &mut *search_item.terms.get() };
+						let label = unsafe { &mut *search_item.label.get() };
+						terms.push(std::mem::take(label));
+						*label = item.title.to_owned();
+					}
+				}
+			}
+
+			self.workshop_channel.data(Addon::from(item.unwrap_or_else(|| WorkshopItem::from(*id))));
+		}
+
+		Ok(())
 	}
 
 	pub fn fetch_workshop_items(&'static self, ids: Vec<PublishedFileId>) {
@@ -235,99 +206,44 @@ impl Steam {
 		});
 	}
 
-	// Collections //
-
-	pub fn fetch_collection_items(&'static self, collection: PublishedFileId) -> Option<Vec<PublishedFileId>> {
-		main_thread_forbidden!();
-
-		let response = Arc::new(Mutex::new(None));
-		{
-			let response = response.clone();
-			self.client()
+	/// One page of the addons that the user published or subscribed to, and how many there are in total.
+	/// The error is meant to be shown by the interface.
+	pub(super) fn browse_user_addons(&'static self, list: UserList, order: UserListOrder, page: u32) -> Result<(u32, Vec<WorkshopItem>), String> {
+		let query = || {
+			let (tx, rx) = mpsc::channel();
+			let client = self.client_wait();
+			client
 				.ugc()
-				.query_item(collection)
-				.unwrap()
-				.include_children(true)
-				.fetch(move |query: Result<QueryResults<'_>, SteamError>| {
-					if let Ok(results) = query {
-						if let Some(result) = results.get(0) {
-							if matches!(result.file_type, steamworks::FileType::Collection) {
-								if let Some(children) = results.get_children(0) {
-									if !children.is_empty() {
-										*response.lock() = Some(Some(children));
-										return;
-									}
-								}
-							}
-						}
-					}
-					*response.lock() = Some(None);
+				.query_user(
+					client.steam_id.account_id(),
+					list,
+					steamworks::UGCType::ItemsReadyToUse,
+					order,
+					steamworks::AppIDs::ConsumerAppId(GMOD_APP_ID),
+					page,
+				)
+				.map_err(|_| SteamError::Generic)?
+				.require_tag("addon")
+				.fetch(move |results: Result<QueryResults<'_>, SteamError>| {
+					let addons = results.map(|results| {
+						let items = (0..results.returned_results()).filter_map(|i| WorkshopItem::from_results(&results, i));
+						(results.total_results(), items.collect::<Vec<_>>())
+					});
+					let _ = tx.send(addons);
 				});
-		}
-
-		mutex_wait!(response, {
-			self.run_callbacks();
-		});
-
-		Arc::try_unwrap(response).unwrap().into_inner().unwrap()
-	}
-
-	pub fn fetch_collection_items_async<F>(&'static self, collection: PublishedFileId, f: F)
-	where
-		F: FnOnce(&Option<Vec<PublishedFileId>>) + 'static + Send,
-	{
-		rayon::spawn(move || f(&self.fetch_collection_items(collection)));
-	}
-
-	pub fn browse_my_workshop(&'static self, page: u32) -> Option<(u32, Vec<Addon>)> {
-		let results = Arc::new(Mutex::new(None));
-
-		let results_ref = results.clone();
-		let client = self.client();
-		client
-			.ugc()
-			.query_user(
-				client.steam_id.account_id(),
-				steamworks::UserList::Published,
-				steamworks::UGCType::ItemsReadyToUse,
-				steamworks::UserListOrder::LastUpdatedDesc,
-				steamworks::AppIDs::ConsumerAppId(GMOD_APP_ID),
-				page,
-			)
-			.ok()?
-			.require_tag("addon")
-			.fetch(move |result: Result<QueryResults<'_>, SteamError>| {
-				if let Ok(data) = result {
-					*results_ref.lock() = Some(Some((
-						data.total_results(),
-						data.iter()
-							.enumerate()
-							.map(|(i, x)| {
-								let mut item: WorkshopItem = x.unwrap().into();
-								item.preview_url = data.preview_url(i as u32);
-								item.subscriptions = data.statistic(i as u32, steamworks::UGCStatisticType::Subscriptions).unwrap_or(0);
-								search!().add(&item);
-								item.into()
-							})
-							.collect::<Vec<Addon>>(),
-					)));
-				} else {
-					*results_ref.lock() = Some(None);
-				}
-			});
-
-		mutex_wait!(results, {
-			self.run_callbacks();
-		});
-
-		Arc::try_unwrap(results).unwrap().into_inner().unwrap()
+			wait_answer(&rx, ANSWER_TIMEOUT)
+		};
+		query().map_err(|error: SteamError| format!("ERR_STEAM_ERROR:{error}"))
 	}
 }
 
 #[tauri::command]
-pub fn browse_my_workshop(page: u32) -> Option<(u32, Vec<Addon>)> {
-	steam!().client_wait();
-	rayon::scope(|_| steam!().browse_my_workshop(page))
+pub fn browse_my_workshop(page: u32) -> Result<(u32, Vec<Addon>), String> {
+	let (total, items) = steam!().browse_user_addons(UserList::Published, UserListOrder::LastUpdatedDesc, page)?;
+	for item in &items {
+		search!().add(item);
+	}
+	Ok((total, items.into_iter().map(Addon::from).collect()))
 }
 
 #[tauri::command]

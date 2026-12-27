@@ -3,13 +3,13 @@ use crate::{
 	Transaction, GMOD_APP_ID,
 };
 use image::{DynamicImage, GenericImageView, ImageError, ImageFormat};
-use parking_lot::Mutex;
 use path_slash::{PathBufExt, PathExt};
 use std::{
 	fs::File,
 	io::BufReader,
 	path::{Path, PathBuf},
-	sync::Arc,
+	sync::mpsc::{self, Receiver, RecvTimeoutError, SendError},
+	time::{Duration, Instant},
 };
 use steamworks::{ClientManager, PublishedFileId, SteamError, UpdateStatus, UpdateWatchHandle};
 use walkdir::WalkDir;
@@ -71,7 +71,12 @@ impl From<std::io::Error> for PublishError {
 	}
 }
 
-use super::Steam;
+use super::{wait_answer, Steam, ANSWER_TIMEOUT};
+
+/// Steam can say that it isn't handling an upload just before it starts or finishes it.
+/// After this long, it has lost it, for example because it was closed.
+const LOST_UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub struct ContentPath(PathBuf);
 impl std::ops::Deref for ContentPath {
 	type Target = PathBuf;
@@ -243,8 +248,7 @@ impl Steam {
 	pub fn update(&self, id: PublishedFileId, details: WorkshopUpdateType, transaction: &Transaction) -> Result<bool, PublishError> {
 		use WorkshopUpdateType::*;
 
-		let result = Arc::new(Mutex::new(None));
-		let result_ref = result.clone();
+		let (tx, rx) = mpsc::channel();
 		let update_handle = match details {
 			Creation {
 				title,
@@ -266,7 +270,7 @@ impl Steam {
 					.tags(tags, false)
 					.description("Uploaded with [url=https://github.com/WilliamVenner/gmpublisher]gmpublisher[/url]")
 					.submit(None, move |result| {
-						*result_ref.lock() = Some(result);
+						let _ = tx.send(result);
 					})
 			}
 
@@ -292,24 +296,28 @@ impl Steam {
 				.content_path(&path)
 				.tags(tags, false)
 				.submit(changes.as_deref(), move |result| {
-					*result_ref.lock() = Some(result);
+					let _ = tx.send(result);
 				})
 			}
 		};
 
-		self.wait_for_update(update_handle, result, transaction)
+		self.wait_for_update(update_handle, rx, transaction)
 	}
 
 	/// Follows an upload until Steam is done with it. Returns whether the user has to accept the Workshop legal agreement.
 	fn wait_for_update(
 		&self,
 		update_handle: UpdateWatchHandle<ClientManager>,
-		result: Arc<Mutex<Option<Result<(PublishedFileId, bool), SteamError>>>>,
+		result: Receiver<Result<(PublishedFileId, bool), SteamError>>,
 		transaction: &Transaction,
 	) -> Result<bool, PublishError> {
 		let mut last_status = UpdateStatus::Invalid;
+		let mut last_seen = Instant::now();
 		let result = loop {
 			let (status, progress, total) = update_handle.progress();
+			if status != UpdateStatus::Invalid {
+				last_seen = Instant::now();
+			}
 			match status {
 				UpdateStatus::Invalid => {}
 				UpdateStatus::PreparingConfig => transaction.status("PUBLISH_PREPARING_CONFIG"),
@@ -326,10 +334,10 @@ impl Steam {
 				None => transaction.progress_reset(),
 			}
 
-			if !result.is_locked() && result.lock().is_some() {
-				break Arc::try_unwrap(result).unwrap().into_inner().unwrap();
-			} else {
-				self.run_callbacks();
+			match result.recv_timeout(Duration::from_millis(50)) {
+				Ok(result) => break result,
+				Err(RecvTimeoutError::Timeout) if last_seen.elapsed() < LOST_UPLOAD_TIMEOUT => {}
+				Err(_) => break Err(SteamError::Timeout),
 			}
 		};
 
@@ -345,24 +353,18 @@ impl Steam {
 	pub fn publish(&self, details: WorkshopUpdateType, transaction: &Transaction) -> (Option<PublishedFileId>, Result<bool, PublishError>) {
 		debug_assert!(matches!(details, WorkshopUpdateType::Creation { .. }));
 
-		let published = Arc::new(Mutex::new(None));
-		let published_ref = published.clone();
+		let (tx, rx) = mpsc::channel();
 		self.client()
 			.ugc()
 			.create_item(GMOD_APP_ID, steamworks::FileType::Community, move |result| {
-				*published_ref.lock() = Some(result);
+				if let Err(SendError(Ok((id, _)))) = tx.send(result) {
+					// Too late, the user was already told that it failed: don't leave an empty item on their Workshop.
+					// From another thread, since a request can't be made from a callback.
+					rayon::spawn(move || steam!().client().ugc().delete_item(id, |_| {}));
+				}
 			});
 
-		loop {
-			if let Some(published_ref) = published.try_lock() {
-				if published_ref.is_some() {
-					break;
-				}
-			}
-			self.run_callbacks();
-		}
-
-		let id = match Arc::try_unwrap(published).unwrap().into_inner().unwrap() {
+		let id = match wait_answer(&rx, ANSWER_TIMEOUT) {
 			Ok((id, _)) => id,
 			Err(error) => return (None, Err(PublishError::SteamError(error))),
 		};
@@ -371,18 +373,17 @@ impl Steam {
 	}
 
 	pub fn update_icon(&self, addon_id: PublishedFileId, icon: WorkshopIcon, transaction: &Transaction) -> Result<bool, PublishError> {
-		let result = Arc::new(Mutex::new(None));
-		let result_ref = result.clone();
+		let (tx, rx) = mpsc::channel();
 		let update_handle = self
 			.client()
 			.ugc()
 			.start_item_update(GMOD_APP_ID, addon_id)
 			.preview_path(&Into::<PathBuf>::into(icon))
 			.submit(None, move |result| {
-				*result_ref.lock() = Some(result);
+				let _ = tx.send(result);
 			});
 
-		self.wait_for_update(update_handle, result, transaction)
+		self.wait_for_update(update_handle, rx, transaction)
 	}
 }
 
@@ -667,7 +668,8 @@ pub fn publish(
 			}
 			Err(error) => {
 				transaction.error(error.to_string(), turbonone!());
-				if !is_updating {
+				// After a timeout the upload may still have succeeded, so the item isn't deleted
+				if !is_updating && !matches!(error, PublishError::SteamError(SteamError::Timeout)) {
 					if let Some(id) = id {
 						steam!().client().ugc().delete_item(id, |_| {});
 					}

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 const WAITING_COMMANDS: &[&str] = &[
 	"browse_installed_addons",
 	"browse_my_workshop",
+	"browse_subscribed_addons",
 	"full_search",
 	"get_current_user",
 	"get_installed_addon",
