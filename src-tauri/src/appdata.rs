@@ -157,7 +157,8 @@ impl Settings {
 
 	pub fn sanitize(&mut self) {
 		self.destinations.retain(|dir| dir.is_absolute() && dir.is_dir());
-		self.my_workshop_local_paths.retain(|_, dir| dir.is_absolute() && dir.is_dir());
+		// Keep missing directories: they may be on a drive that isn't plugged in right now
+		self.my_workshop_local_paths.retain(|_, dir| dir.is_absolute());
 
 		match &self.extract_destination {
 			ExtractDestination::Directory(path) => {
@@ -439,4 +440,24 @@ pub fn write_tauri_settings() -> Option<()> {
 	}
 
 	Some(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn sanitize_keeps_missing_local_paths() {
+		let missing = std::env::temp_dir().join("gmpublisher_test_unplugged_drive/my_addon");
+		assert!(!missing.exists());
+
+		let mut settings = Settings::default();
+		settings.my_workshop_local_paths.insert(PublishedFileId(1), missing.clone());
+		settings
+			.my_workshop_local_paths
+			.insert(PublishedFileId(2), PathBuf::from("relative/path"));
+		settings.sanitize();
+
+		assert_eq!(settings.my_workshop_local_paths, HashMap::from([(PublishedFileId(1), missing)]));
+	}
 }
