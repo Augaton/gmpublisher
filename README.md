@@ -34,10 +34,11 @@ sudo apt install ./gmpublisher_*_amd64.deb
 
 **Arch Linux**
 
-Install the dependencies, then extract the ZIP file and run `gmpublisher`:
+Build the package with `makepkg`, which also installs the dependencies. You need the `base-devel` package. Run the same commands to update.
 
 ```sh
-sudo pacman -S --needed webkit2gtk-4.1 gst-plugins-base gst-plugins-good
+curl -LO https://github.com/Augaton/gmpublisher/raw/master/PKGBUILD
+makepkg -si
 ```
 
 **Other distributions**

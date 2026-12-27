@@ -1,10 +1,11 @@
-# Maintainer: Lythium <max@lythium.dev>
+# Maintainer: Augaton
+# Contributor: Lythium <max@lythium.dev>
 
-pkgname=gmpublisher-bin
+pkgname=gmpublisher-improved-bin
 _realname=gmpublisher
 pkgver=3.2.1
 pkgrel=2
-pkgdesc="Workshop Publishing Utility for Garry's Mod, written in Rust & Svelte and powered by Tauri"
+pkgdesc="Workshop Publishing Utility for Garry's Mod, written in Rust & Svelte and powered by Tauri (fork with more features and fixes)"
 arch=('x86_64')
 url="https://github.com/Augaton/gmpublisher"
 license=('GPL-3.0')
@@ -13,7 +14,7 @@ makedepends=('unzip')
 provides=("${_realname}")
 conflicts=("${_realname}")
 options=('!debug' '!strip')
-source=("${_realname}_linux64.zip::${url}/releases/download/${pkgver}/${_realname}_linux64.zip"
+source=("${_realname}_linux64-${pkgver}.zip::${url}/releases/download/${pkgver}/${_realname}_linux64.zip"
         "LICENSE::${url}/raw/${pkgver}/LICENSE"
         "${_realname}.png::${url}/raw/${pkgver}/src-tauri/icons/128x128.png")
 sha256sums=('SKIP'

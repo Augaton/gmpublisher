@@ -124,7 +124,7 @@ jobs:
         fail_on_unmatched_files: true
 
   aur_publish:
-    # Disabled: it needs the AUR_* secrets, and the right to update the gmpublisher-bin package
+    # Disabled until there is an AUR account: remove this condition once the AUR_* secrets are set
     if: false
     runs-on: ubuntu-latest
     needs: build_linux
@@ -151,7 +151,7 @@ jobs:
       - name: Publish AUR Package
         uses: KSXGitHub/github-actions-deploy-aur@2ac5a4c1d7035885d46b10e3193393be8460b6f1 # v4.1.1
         with:
-          pkgname: gmpublisher-bin
+          pkgname: gmpublisher-improved-bin
           pkgbuild: ./PKGBUILD
           commit_username: ${{ secrets.AUR_USERNAME }}
           commit_email: ${{ secrets.AUR_EMAIL }}
