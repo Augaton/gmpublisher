@@ -2,6 +2,14 @@ import { _, addMessages, init, getLocaleFromNavigator, locale } from 'svelte-i18
 import { get } from 'svelte/store';
 import en from '../i18n/en.json';
 
+// Two translations aren't named after the code that browsers report
+function detectLocale() {
+	const detected = getLocaleFromNavigator() ?? 'en';
+	if (/^ko\b/i.test(detected)) return 'kr';
+	if (/^zh\b(?!-(?:hant|hk|mo|tw)\b)/i.test(detected)) return 'zh-cn'; // Simplified Chinese only
+	return detected;
+}
+
 window.APP_LANGUAGES = JSON.parse(__GMPUBLISHER_APP_LANGUAGES__);
 
 {
@@ -11,7 +19,7 @@ window.APP_LANGUAGES = JSON.parse(__GMPUBLISHER_APP_LANGUAGES__);
 	}
 	addMessages('en', en);
 
-	const navigatorLocale = getLocaleFromNavigator() ?? 'en';
+	const navigatorLocale = detectLocale();
 	init({
 		fallbackLocale: 'en',
 		initialLocale: navigatorLocale,
@@ -37,7 +45,7 @@ export function translateError(error, data) {
 }
 
 export function switchLanguage(switchLocale) {
-	const newLocale = switchLocale in window.APP_LANGUAGES ? switchLocale : (getLocaleFromNavigator() ?? 'en');
+	const newLocale = switchLocale in window.APP_LANGUAGES ? switchLocale : detectLocale();
 	locale.set(newLocale);
 	console.report('info', `Switched to locale: ${newLocale}`);
 }
