@@ -241,19 +241,15 @@ pub fn filter_default_ignored(str: &str) -> bool {
 	true
 }
 
-/// Check if a path is ignored by a list of custom globs
+/// Check if a path is ignored by a list of custom globs.
+/// Case is irrelevant: the preview tests the original path, but the GMA contains the lowercase one.
 pub fn is_ignored(str: &str, ignore: &[String]) -> bool {
 	if ignore.is_empty() {
 		return false;
 	}
 
-	for glob in ignore {
-		if globber(glob, str) {
-			return true;
-		}
-	}
-
-	false
+	let str = str.to_lowercase();
+	ignore.iter().any(|glob| globber(&glob.to_lowercase(), &str))
 }
 
 #[test]
@@ -333,6 +329,9 @@ fn test_ignore() {
 	assert!(is_ignored("lua/hello.lua", &["lua/*.lua".to_string()]));
 	assert!(is_ignored("lua/hello.lua", &["lua/*".to_string()]));
 	assert!(!is_ignored("lol.txt", &[]));
+	assert!(is_ignored("lua/Dev/secret.lua", &["lua/Dev/*".to_string()]));
+	assert!(is_ignored("lua/dev/secret.lua", &["lua/Dev/*".to_string()]));
+	assert!(is_ignored("lua/Dev/secret.lua", &["lua/dev/*".to_string()]));
 }
 
 #[test]

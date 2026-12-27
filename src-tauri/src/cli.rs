@@ -84,18 +84,18 @@ pub(super) fn stdin() -> bool {
 
 		if !extract_path.is_file() {
 			std::eprintln!("Invalid GMA file path provided.");
-			return true;
+			std::process::exit(1);
 		}
 
-		if let Ok(mut gma) = GMAFile::open(extract_path) {
-			let dest = match matches.get_one::<String>("out") {
-				Some(out) => ExtractDestination::Directory(PathBuf::from(out)),
-				None => ExtractDestination::Temp,
-			};
+		let dest = match matches.get_one::<String>("out") {
+			Some(out) => ExtractDestination::Directory(PathBuf::from(out)),
+			None => ExtractDestination::Temp,
+		};
 
-			if let Err(err) = gma.extract(dest, &transaction!(), true, true) {
-				std::eprintln!("Error: {:#?}", err);
-			}
+		let result = GMAFile::open(extract_path).and_then(|mut gma| gma.extract(dest, &transaction!(), true, true));
+		if let Err(err) = result {
+			std::eprintln!("Error: {:#?}", err);
+			std::process::exit(1);
 		}
 	}
 

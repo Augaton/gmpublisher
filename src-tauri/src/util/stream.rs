@@ -21,7 +21,7 @@ pub fn stream_bytes<R: BufRead + ?Sized, W: Write>(r: &mut R, w: &mut BufWriter<
 	Ok({
 		let consumed = loop {
 			let consumed = match r.fill_buf() {
-				Ok([]) => break 0,
+				Ok([]) if bytes > 0 => return Err(ErrorKind::UnexpectedEof.into()),
 				Ok(data) if data.len() >= bytes => {
 					w.write_all(&data[..bytes])?;
 					break bytes;
@@ -52,7 +52,7 @@ pub fn stream_bytes_with_transaction<R: BufRead + ?Sized, W: Write>(
 
 		let consumed = loop {
 			let consumed = match r.fill_buf() {
-				Ok([]) => break 0,
+				Ok([]) if bytes > 0 => return Err(ErrorKind::UnexpectedEof.into()),
 				Ok(data) if data.len() >= bytes => {
 					w.write_all(&data[..bytes])?;
 					break bytes;
@@ -84,8 +84,11 @@ pub fn stream_bytes_with_transaction<R: BufRead + ?Sized, W: Write>(
 pub trait NTStringReader: BufRead + Seek {
 	fn read_nt_string(&mut self) -> Result<String, std::io::Error> {
 		let mut buf = vec![];
-		let bytes_read = self.read_until(0, &mut buf)?;
-		let nt_string = &buf[0..bytes_read - 1];
+		self.read_until(0, &mut buf)?;
+		if buf.pop() != Some(0) {
+			return Err(ErrorKind::UnexpectedEof.into());
+		}
+		let nt_string = &buf[..];
 
 		Ok(match std::str::from_utf8(nt_string) {
 			Ok(str) => str.to_owned(),
@@ -126,5 +129,32 @@ impl AsRef<[u8]> for ArcBytes {
 impl From<Vec<u8>> for ArcBytes {
 	fn from(bytes: Vec<u8>) -> Self {
 		ArcBytes(Arc::new(bytes))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::io::Cursor;
+
+	#[test]
+	fn stream_bytes_rejects_truncated_input() {
+		let stream = |bytes: &[u8], len| {
+			let mut w = BufWriter::new(Vec::new());
+			stream_bytes(&mut Cursor::new(bytes.to_vec()), &mut w, len).map(|_| w.into_inner().unwrap())
+		};
+		assert_eq!(stream(b"hello world", 5).unwrap(), b"hello");
+		assert_eq!(stream(b"hello", 5).unwrap(), b"hello");
+		assert_eq!(stream(b"", 0).unwrap(), b"");
+		assert!(stream(b"he", 5).is_err());
+	}
+
+	#[test]
+	fn read_nt_string_rejects_truncated_input() {
+		let read = |bytes: &[u8]| Cursor::new(ArcBytes::from(bytes.to_vec())).read_nt_string();
+		assert_eq!(read(b"title\0rest").unwrap(), "title");
+		assert_eq!(read(b"\0").unwrap(), "");
+		assert!(read(b"").is_err());
+		assert!(read(b"titl").is_err());
 	}
 }

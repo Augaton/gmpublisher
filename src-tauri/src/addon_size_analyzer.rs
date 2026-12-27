@@ -236,19 +236,9 @@ impl AddonSizeAnalyzer {
 		let mut tag_sizes: IndexMap<String, Vec<f64>> = IndexMap::new();
 		let mut tag_data: IndexMap<String, Vec<TaggedTreeMapData>> = IndexMap::new();
 		for (i, gma) in gma_files.into_iter().enumerate() {
-			let metadata = gma.installed().metadata.as_ref().unwrap();
-			let tag = metadata
-				.addon_type()
-				.or_else(|| {
-					if let Some(tags) = metadata.tags() {
-						if !tags.is_empty() {
-							return Some(tags.get(1).unwrap());
-						}
-					}
-					None
-				})
-				.unwrap_or("addon")
-				.to_lowercase();
+			// There is no metadata if the file is truncated
+			let metadata = gma.installed().metadata.as_ref();
+			let tag = metadata.and_then(|metadata| metadata.addon_type()).unwrap_or("addon").to_lowercase();
 
 			match tag_data.entry(tag.clone()) {
 				Occupied(mut o) => {
