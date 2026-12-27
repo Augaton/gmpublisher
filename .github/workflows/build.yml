@@ -37,8 +37,8 @@ jobs:
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-    - uses: actions/checkout@v2
-    - uses: actions/setup-node@v2
+    - uses: actions/checkout@0717577d45739eb3c851188b29f50ed6c0b2194e # v2.8.0
+    - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
       with:
         node-version: 22
 
@@ -54,7 +54,7 @@ jobs:
         zip gmpublisher_linux64.zip gmpublisher libsteam_api.so
 
     - name: Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v0.1.15
       with:
         files: |
           src-tauri/target/release/gmpublisher_linux64.zip
@@ -67,8 +67,8 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v2
-    - uses: actions/setup-node@v2
+    - uses: actions/checkout@0717577d45739eb3c851188b29f50ed6c0b2194e # v2.8.0
+    - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
 
     - name: Install NPM dependencies
       run: npm install
@@ -79,7 +79,7 @@ jobs:
         RUSTFLAGS: -Ctarget-feature=+crt-static
 
     - name: Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v0.1.15
       with:
         files: src-tauri/target/release/bundle/msi/gmpublisher_*.msi
         fail_on_unmatched_files: true
@@ -89,7 +89,7 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@0717577d45739eb3c851188b29f50ed6c0b2194e # v2.8.0
 
     - name: Install Rust targets
       run: |
@@ -100,7 +100,7 @@ jobs:
         cargo check
         rustup target add x86_64-apple-darwin
 
-    - uses: actions/setup-node@v2
+    - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
 
     - name: Install NPM dependencies
       run: npm install
@@ -117,7 +117,7 @@ jobs:
         zip -r gmpublisher_macOS.app.zip gmpublisher.app
 
     - name: Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v0.1.15
       with:
         files: src-tauri/target/universal-apple-darwin/release/bundle/macos/gmpublisher_macOS.app.zip
         fail_on_unmatched_files: true
@@ -127,7 +127,7 @@ jobs:
     needs: build_linux
     container: archlinux:base-devel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Update PKGBUILD Version and Checksums
         run: |
           VERSION=${{ github.ref_name }}
@@ -146,7 +146,7 @@ jobs:
           su builder -c "makepkg --printsrcinfo > .SRCINFO"
 
       - name: Publish AUR Package
-        uses: KSXGitHub/github-actions-deploy-aur@v4.1.1
+        uses: KSXGitHub/github-actions-deploy-aur@2ac5a4c1d7035885d46b10e3193393be8460b6f1 # v4.1.1
         with:
           pkgname: gmpublisher-bin
           pkgbuild: ./PKGBUILD
