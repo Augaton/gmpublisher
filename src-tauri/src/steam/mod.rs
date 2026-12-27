@@ -185,7 +185,7 @@ impl Steam {
 			}
 
 			let connection = connection.map_err(|err| {
-				// Tried several times per second, so only log what changes
+				// Tried every second, so only log what changes
 				let error = format!("{:?}", err);
 				if error != last_error {
 					eprintln!("[Steam] Failed to connect, trying again until it works: {}", error);
@@ -210,7 +210,8 @@ impl Steam {
 				break;
 			}
 
-			sleep_ms!(50);
+			// The Steam library prints several lines at each attempt
+			sleep!(1);
 		}
 	}
 

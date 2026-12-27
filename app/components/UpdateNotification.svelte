@@ -1,5 +1,5 @@
 <script>
-	import { CloudDownload } from 'akar-icons-svelte';
+	import Icon from './Icon.svelte';
 	import { _ } from 'svelte-i18n';
 	import tippy from 'tippy.js';
 
@@ -54,7 +54,7 @@
 
 {#await updateAvailable} {:then newVersion}
 	<a href="https://github.com/WilliamVenner/gmpublisher/releases/tag/{newVersion}" target="_blank" use:tooltip={newVersion} class="nav-icon">
-		<CloudDownload size="1.5rem" stroke-width="1.5" id="update-icon"/>
+		<Icon name="CloudDownload" size="1.5rem" stroke-width="1.5" id="update-icon"/>
 	</a>
 {/await}
 

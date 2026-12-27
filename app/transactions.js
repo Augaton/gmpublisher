@@ -5,7 +5,6 @@ import { writable } from 'svelte/store';
 let transactions = {};
 
 const tasks = writable([]);
-const tasksNum = writable(0);
 const taskHeight = 49;
 const tasks1080p = 4;
 const ratio = (taskHeight * tasks1080p) / 1027;
@@ -21,8 +20,11 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
+function pushTask(transaction, text) {
+	tasks.update(tasks => [...tasks, { transaction, text, expired: false }]);
+}
 export function taskMessage(msg) {
-	tasks.update(tasks => { tasks.push([null, msg, null]); return tasks });
+	pushTask(null, msg);
 }
 
 let orphanQueue = [];
@@ -44,7 +46,7 @@ function checkOrphanQueue(transaction, id) {
 const dedup = {};
 
 class Transaction {
-	constructor(id, TASK_statusTextFn) {
+	constructor(id, TASK_statusTextFn, TASK_label) {
 		if (id === null || id == undefined) return;
 
 		if (id !== -1 && id in dedup) {
@@ -54,6 +56,7 @@ class Transaction {
 		}
 
 		this.id = id;
+		this.label = TASK_label;
 		this.callbacks = [];
 		this.progress = 0;
 		this.finished = false;
@@ -63,8 +66,7 @@ class Transaction {
 
 		transactions[id] = this;
 
-		if (TASK_statusTextFn)
-			tasks.update(tasks => { tasks.push([this, TASK_statusTextFn, null]); return tasks });
+		if (TASK_statusTextFn) pushTask(this, TASK_statusTextFn);
 
 		if (id in orphanedTransactions) {
 			delete orphanedTransactions[id];
@@ -282,4 +284,4 @@ invoke('websocket').then(port => {
 	});
 });
 
-export { Transaction, tasks, taskHeight, tasksMax, tasksNum }
+export { Transaction, tasks, taskHeight, tasksMax }

@@ -86,6 +86,8 @@ pub struct Settings {
 	pub create_folder_on_extract: bool,
 
 	pub ignore_globs: Vec<String>,
+	/// Patterns ignored in addition to `ignore_globs`, for one addon only
+	pub addon_ignore_globs: HashMap<PublishedFileId, Vec<String>>,
 
 	pub my_workshop_local_paths: HashMap<PublishedFileId, PathBuf>,
 	pub upscale_addon_icon: bool,
@@ -116,6 +118,7 @@ impl Default for Settings {
 			create_folder_on_extract: true,
 
 			ignore_globs: Vec::new(),
+			addon_ignore_globs: HashMap::new(),
 			my_workshop_local_paths: HashMap::new(),
 			upscale_addon_icon: true,
 
@@ -132,19 +135,31 @@ impl Default for Settings {
 impl Settings {
 	pub fn init() -> Settings {
 		println!("Initializing Settings...");
-		match Settings::load(false) {
-			Ok(settings) => settings,
-			Err(_) => Settings::default(),
-		}
+		Settings::load(&APP_SETTINGS_PATH)
 	}
 
-	fn load(sanitize: bool) -> Result<Settings, anyhow::Error> {
-		let contents = fs::read_to_string(&*APP_SETTINGS_PATH)?;
-		let mut settings: Settings = serde_json::de::from_str(&contents)?;
-		if sanitize {
-			settings.sanitize();
+	/// Falls back to the default settings if the file can't be read, after making a copy of it: the next save overwrites it.
+	fn load(path: &Path) -> Settings {
+		let error = match fs::read(path) {
+			Ok(contents) => match serde_json::de::from_slice(&contents) {
+				Ok(settings) => return settings,
+				Err(error) => error.to_string(),
+			},
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
+			Err(error) => error.to_string(),
+		};
+
+		let backup = path.with_extension("unreadable.json");
+		match fs::copy(path, &backup) {
+			Ok(_) => {
+				eprintln!("Failed to read the settings ({}), they were copied to {}", error, backup.display());
+			}
+			Err(copy_error) => {
+				eprintln!("Failed to read the settings ({}) and to copy them ({})", error, copy_error);
+			}
 		}
-		Ok(settings)
+
+		Settings::default()
 	}
 
 	pub fn save(&self) -> Result<(), anyhow::Error> {
@@ -172,6 +187,7 @@ impl Settings {
 		self.destinations.retain(|dir| dir.is_absolute() && dir.is_dir());
 		// Keep missing directories: they may be on a drive that isn't plugged in right now
 		self.my_workshop_local_paths.retain(|_, dir| dir.is_absolute());
+		self.addon_ignore_globs.retain(|_, globs| !globs.is_empty());
 
 		match &self.extract_destination {
 			ExtractDestination::Directory(path) => {
@@ -275,8 +291,9 @@ impl AppData {
 			println!("Located!");
 			Some(gmod)
 		} else {
-			println!("Failed.");
-			None
+			// A sandboxed Steam gives a path that only exists in its sandbox
+			println!("Failed, parsing Steam library folders...");
+			steamlocate::SteamDir::locate().and_then(|mut steam_dir| steam_dir.app(&GMOD_APP_ID.0).map(|steam_app| steam_app.path.to_owned()))
 		}
 	}
 
@@ -291,16 +308,20 @@ impl AppData {
 		RwLockCow::Borrowed(&*TEMP_DIR)
 	}
 
-	/// Where uploads are prepared. It is the temp directory, unless it's the default one on Linux:
+	/// Where uploads can be prepared, by order of preference. It is the temp directory, unless it's the default one on Linux:
 	/// Steam reads the files itself, and has its own /tmp when it is sandboxed, as on NixOS.
-	pub fn staging_dir(&self) -> PathBuf {
-		let temp_dir = self.temp_dir();
-		if cfg!(target_os = "linux") && matches!(temp_dir, RwLockCow::Borrowed(_)) {
-			if let Some(cache_dir) = dirs_next::cache_dir() {
-				return cache_dir.join("gmpublisher");
-			}
+	/// With Flatpak it can't read the cache directory either, but it can always read its own games.
+	pub fn staging_dirs(&self) -> Vec<PathBuf> {
+		let (temp_dir, is_default) = {
+			let temp_dir = self.temp_dir();
+			(temp_dir.to_owned(), matches!(temp_dir, RwLockCow::Borrowed(_)))
+		};
+		if !cfg!(target_os = "linux") || !is_default {
+			return vec![temp_dir];
 		}
-		temp_dir.to_owned()
+
+		let cache_dir = dirs_next::cache_dir().map(|cache_dir| cache_dir.join("gmpublisher"));
+		self.gmod_dir().into_iter().chain(cache_dir).chain([temp_dir]).collect()
 	}
 
 	pub fn user_data_dir(&self) -> RwLockCow<'_, PathBuf> {
@@ -375,7 +396,10 @@ impl<R: tauri::Runtime> tauri::plugin::Plugin<R> for Plugin {
 pub fn update_settings(mut settings: Settings) -> bool {
 	settings.sanitize();
 
-	ignore! { settings.save() };
+	let saved = settings.save();
+	if let Err(ref error) = saved {
+		eprintln!("Failed to save the settings: {}", error);
+	}
 
 	let rediscover_addons = app_data!().settings.read().gmod != settings.gmod;
 
@@ -388,7 +412,7 @@ pub fn update_settings(mut settings: Settings) -> bool {
 
 	webview_emit!("UpdateAppData", &*crate::APP_DATA);
 
-	true
+	saved.is_ok()
 }
 
 #[tauri::command]
@@ -495,6 +519,38 @@ mod tests {
 		assert_eq!(left, 1);
 		assert!(failed.is_err());
 		assert!(!kept);
+	}
+
+	#[test]
+	fn unreadable_settings_are_backed_up() {
+		let dir = std::env::temp_dir().join(format!("gmpublisher_test_unreadable_{}", std::process::id()));
+		let path = dir.join("settings.json");
+		let backup = dir.join("settings.unreadable.json");
+
+		fs::create_dir_all(&dir).unwrap();
+
+		// There is nothing to back up on the first launch
+		assert!(Settings::load(&path).ignore_globs.is_empty());
+		assert!(!backup.exists());
+
+		let mut settings = Settings {
+			ignore_globs: vec!["*.md".to_string()],
+			..Default::default()
+		};
+		settings.addon_ignore_globs.insert(PublishedFileId(1), vec!["lua/dev/*".to_string()]);
+		settings.save_to(&path).unwrap();
+
+		let loaded = Settings::load(&path);
+		assert_eq!(loaded.ignore_globs, settings.ignore_globs);
+		assert_eq!(loaded.addon_ignore_globs, settings.addon_ignore_globs);
+		assert!(!backup.exists());
+
+		let truncated = fs::read(&path).unwrap()[..40].to_vec();
+		fs::write(&path, &truncated).unwrap();
+		assert!(Settings::load(&path).ignore_globs.is_empty());
+		assert_eq!(fs::read(&backup).unwrap(), truncated);
+
+		fs::remove_dir_all(dir).unwrap();
 	}
 
 	#[test]

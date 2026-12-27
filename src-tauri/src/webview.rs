@@ -39,6 +39,11 @@ impl WrappedWebview {
 	}
 
 	pub fn emit<D: Serialize + Clone + Send + 'static>(&self, event: &'static str, payload: Option<D>) {
+		// There will never be a window to wait for
+		if *crate::cli::CLI_MODE {
+			return;
+		}
+
 		ignore! { self.window().emit(event, &payload) };
 	}
 

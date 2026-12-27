@@ -1,51 +1,18 @@
 <script>
-	import { taskHeight, tasksMax, tasks as tasksStore, tasksNum } from '../transactions.js';
+	import { taskHeight, tasksMax, tasks } from '../transactions.js';
 	import Task from './Task.svelte';
 
-	let tasksContainer;
-
-	tasksStore.subscribe(tasks => {
-		let update = false;
-
-		let pos = 0;
-		let i = 0;
-		while (i < tasks.length) {
-			const [transaction, statusTextFn, elem] = tasks[i];
-			if (!elem) {
-				update = true;
-				tasks[i][2] = new Task({
-					target: tasksContainer,
-					props: {
-						pos: pos++,
-						transaction,
-						statusTextFn
-					}
-				});
-			} else {
-				if (elem.destroyed) {
-					update = true;
-					elem.$destroy();
-					tasks.splice(i, 1);
-				} else if (!elem.expired) {
-					elem.pos = pos++;
-					elem.shift();
-				}
-			}
-			i++;
-		}
-
-		$tasksNum = pos;
-		if (update) tasksStore.set(tasks);
-	});
-
-	let height = 0;
-	tasksMax.subscribe(tasksMax => {
-		height = (taskHeight * tasksMax) + ((taskHeight / 2) * Math.max(tasksMax - 1, 0));
-	});
-
+	$: visible = $tasks.filter(task => !task.expired);
+	// Tasks stack up from the bottom
+	$: offset = Math.max($tasksMax - visible.length, 0);
+	$: height = (taskHeight * $tasksMax) + ((taskHeight / 2) * Math.max($tasksMax - 1, 0));
 </script>
 
-<div bind:this={tasksContainer} id="tasks" style="height: {height}px"></div>
+<div id="tasks" style="height: {height}px">
+	{#each $tasks as task (task)}
+		<Task {task} pos={visible.indexOf(task) + offset}/>
+	{/each}
+</div>
 
 <style>
 	#tasks {

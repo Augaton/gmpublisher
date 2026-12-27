@@ -2,7 +2,7 @@
 	import { trimPath } from '../steam.js';
 	import { _ } from 'svelte-i18n';
 	import { tippy } from '../tippy.js';
-	import { Folder, Download, FolderAdd } from 'akar-icons-svelte';
+	import Icon from './Icon.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import Modal from './Modal.svelte';
 	import * as dialog from '@tauri-apps/plugin-dialog';
@@ -140,12 +140,12 @@
 
 	<div id="destinations">
 		<div class="destination" class:active={extractPath[0] === 'browse'} on:hover={extractDestHover} on:click={extractDestBrowse} data-dest="browse">
-			<Folder/>
+			<Icon name="Folder"/>
 			<div>{$_('browse')}</div>
 		</div>
 
 		<div class="destination" class:disabled={!!!AppData.temp_dir} class:active={extractPath[0] === 'tmp'} use:tippy={$_('extract_open_tip')} on:mouseover={extractDestHover} on:click={updateExtractDest} on:mouseleave={extractDestHoverLeave} data-dest="tmp">
-			<FolderAdd/>
+			<Icon name="FolderAdd"/>
 			<div>{$_('open')}</div>
 		</div>
 
@@ -155,7 +155,7 @@
 		</div>
 
 		<div class="destination" class:disabled={!!!AppData.downloads_dir} class:active={extractPath[0] === 'downloads'} on:mouseover={extractDestHover} on:mouseleave={extractDestHoverLeave} on:click={updateExtractDest} data-dest="downloads">
-			<Download/>
+			<Icon name="Download"/>
 			<div>{$_('downloads_folder')}</div>
 		</div>
 	</div>

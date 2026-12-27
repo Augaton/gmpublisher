@@ -1,5 +1,5 @@
 <script>
-	import { Cross, LinkChain } from "akar-icons-svelte";
+	import Icon from './Icon.svelte';
 	import Dead from "./Dead.svelte";
 	import { _ } from 'svelte-i18n';
 	import { Steam } from '../steam';
@@ -38,8 +38,8 @@
 
 <tr>
 	<td class="controls">
-		<span on:click={cancelJob}><Cross size="1rem"/></span>
-		<a target="_blank" href="https://steamcommunity.com/sharedfiles/filedetails/?id={job.ws_id}"><LinkChain size="1rem"/></a>
+		<span on:click={cancelJob}><Icon name="Cross" size="1rem"/></span>
+		<a target="_blank" href="https://steamcommunity.com/sharedfiles/filedetails/?id={job.ws_id}"><Icon name="LinkChain" size="1rem"/></a>
 	</td>
 	<td class="details">
 		{#if job.ws_id}

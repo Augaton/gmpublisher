@@ -206,6 +206,19 @@ impl Steam {
 		});
 	}
 
+	/// Waits for the current details of an item. `None` if Steam doesn't show it.
+	pub fn fetch_workshop_item_sync(&'static self, id: PublishedFileId) -> Result<Option<WorkshopItem>, SteamError> {
+		let (tx, rx) = mpsc::channel();
+		self.client()
+			.ugc()
+			.query_item(id)
+			.map_err(|_| SteamError::Generic)?
+			.fetch(move |results: Result<QueryResults<'_>, SteamError>| {
+				let _ = tx.send(results.map(|results| WorkshopItem::from_results(&results, 0)));
+			});
+		wait_answer(&rx, ANSWER_TIMEOUT)
+	}
+
 	/// One page of the addons that the user published or subscribed to, and how many there are in total.
 	/// The error is meant to be shown by the interface.
 	pub(super) fn browse_user_addons(&'static self, list: UserList, order: UserListOrder, page: u32) -> Result<(u32, Vec<WorkshopItem>), String> {

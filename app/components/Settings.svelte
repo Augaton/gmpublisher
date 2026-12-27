@@ -1,7 +1,7 @@
 <script>
 	import { tippy } from '../tippy';
 	import { getLocaleFromNavigator, _ } from 'svelte-i18n';
-	import { Gear } from 'akar-icons-svelte';
+	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
 	import Sidebar from './Sidebar.svelte';
 	import { writable } from 'svelte/store';
@@ -118,7 +118,7 @@
 	</form>
 </Modal>
 
-<span class="nav-icon" use:tippy={$_('settings.settings')} on:click={toggle}><Gear size="1.5rem" stroke-width="1.5" id="settings"/></span>
+<span class="nav-icon" use:tippy={$_('settings.settings')} on:click={toggle}><Icon name="Gear" size="1.5rem" stroke-width="1.5" id="settings"/></span>
 
 <style>
 	:global(#settings-sidebar) {

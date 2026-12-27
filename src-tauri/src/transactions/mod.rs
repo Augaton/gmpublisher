@@ -95,6 +95,11 @@ pub struct TransactionInner {
 impl TransactionInner {
 	fn emit(&self, message: TransactionMessage) {
 		if *crate::cli::CLI_MODE {
+			match message {
+				TransactionMessage::Status(_, status) => crate::cli::print_status(status),
+				TransactionMessage::Error(_, error, data) => crate::cli::print_error(&error, data.as_str()),
+				_ => {}
+			}
 			return;
 		}
 

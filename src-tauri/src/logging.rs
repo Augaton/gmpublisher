@@ -75,7 +75,10 @@ lazy_static! {
 macro_rules! println {
 	($($arg:tt)*) => {
 		let log = format!($($arg)*);
-		std::println!("{}", &log);
+		// On the command line, only the result of the command is printed
+		if !*crate::cli::CLI_MODE {
+			std::println!("{}", &log);
+		}
 		crate::ignore! { crate::logging::LOG_CHANNEL.send(crate::logging::LogMessage::Stdout(log)) };
 	};
 }

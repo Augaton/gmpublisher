@@ -1,13 +1,17 @@
 use crate::{
-	gma::{GMAEntry, GMAFile, GMAFilePointers, GMAMetadata},
+	gma::{GMAEntry, GMAError, GMAFile, GMAFilePointers, GMAMetadata},
 	Transaction, GMOD_APP_ID,
 };
 use image::{DynamicImage, GenericImageView, ImageError, ImageFormat};
+use parking_lot::Mutex;
 use std::{
 	fs::File,
 	io::BufReader,
 	path::{Path, PathBuf},
-	sync::mpsc::{self, Receiver, RecvTimeoutError, SendError},
+	sync::{
+		mpsc::{self, Receiver, RecvTimeoutError, SendError},
+		Arc,
+	},
 	time::{Duration, Instant},
 };
 use steamworks::{ClientManager, PublishedFileId, SteamError, UpdateStatus, UpdateWatchHandle};
@@ -24,8 +28,11 @@ pub enum PublishError {
 	IconTooLarge,
 	IconTooSmall,
 	IconInvalidFormat,
+	/// Steam would refuse this title, description or changelog
+	TextTooLong(String),
 	IOError,
 	PathIOError(PathBuf),
+	GMAError(GMAError),
 	SteamError(SteamError),
 	ImageError(ImageError),
 }
@@ -40,8 +47,10 @@ impl std::fmt::Display for PublishError {
 			PublishError::IconTooLarge => write!(f, "ERR_ICON_TOO_LARGE"),
 			PublishError::IconTooSmall => write!(f, "ERR_ICON_TOO_SMALL"),
 			PublishError::IconInvalidFormat => write!(f, "ERR_ICON_INVALID_FORMAT"),
+			PublishError::TextTooLong(excerpt) => write!(f, "ERR_TEXT_TOO_LONG:{}", excerpt),
 			PublishError::IOError => write!(f, "ERR_IO_ERROR"),
 			PublishError::PathIOError(path) => write!(f, "ERR_PATH_IO_ERROR:{}", path.display()),
+			PublishError::GMAError(error) => write!(f, "{}", error),
 			PublishError::SteamError(error) => write!(f, "ERR_STEAM_ERROR:{}", error),
 			PublishError::ImageError(error) => write!(f, "ERR_IMAGE_ERROR:{}", error),
 		}
@@ -58,6 +67,11 @@ impl serde::Serialize for PublishError {
 impl From<SteamError> for PublishError {
 	fn from(error: SteamError) -> PublishError {
 		PublishError::SteamError(error)
+	}
+}
+impl From<GMAError> for PublishError {
+	fn from(error: GMAError) -> PublishError {
+		PublishError::GMAError(error)
 	}
 }
 impl From<ImageError> for PublishError {
@@ -139,9 +153,9 @@ impl WorkshopIcon {
 	}
 }
 impl WorkshopIcon {
-	/// The path of the image to upload. An image that doesn't exist as is on the disk is written to `dir`.
+	/// Writes the icon where Steam can read it, which isn't always the case of the original file
 	fn into_path(self, dir: &Path) -> Result<PathBuf, PublishError> {
-		Ok(match self {
+		match self {
 			WorkshopIcon::Custom {
 				path,
 				image,
@@ -150,30 +164,28 @@ impl WorkshopIcon {
 				upscale,
 				format,
 			} => {
-				if upscale && WorkshopIcon::can_upscale(width, height, format) {
-					let format_extension = match format {
-						ImageFormat::Png => "png",
-						ImageFormat::Jpeg => "jpg",
-						_ => unreachable!(),
-					};
+				let staged = dir.join(match format {
+					ImageFormat::Png => "icon.png",
+					ImageFormat::Gif => "icon.gif",
+					_ => "icon.jpg",
+				});
 
-					let temp_img = dir.join(format!("gmpublisher_upscaled_icon.{}", format_extension));
-
+				let upscaled = upscale && WorkshopIcon::can_upscale(width, height, format) && {
 					let image = image.resize_exact(512, 512, image::imageops::FilterType::CatmullRom);
-					match image.save_with_format(&temp_img, format) {
-						Ok(_) => temp_img,
-						Err(_) => path,
-					}
-				} else {
-					path
+					image.save_with_format(&staged, format).is_ok()
+				};
+				if !upscaled {
+					std::fs::write(&staged, std::fs::read(path)?)?;
 				}
+
+				Ok(staged)
 			}
 			WorkshopIcon::Default => {
-				let path = dir.join("gmpublisher_default_icon.png");
-				std::fs::write(&path, WORKSHOP_DEFAULT_ICON)?;
-				path
+				let staged = dir.join("icon.png");
+				std::fs::write(&staged, WORKSHOP_DEFAULT_ICON)?;
+				Ok(staged)
 			}
-		})
+		}
 	}
 }
 impl WorkshopIcon {
@@ -210,11 +222,25 @@ impl WorkshopIcon {
 /// The directory where an upload is prepared. It is deleted once publishing is over, whatever the outcome.
 struct StagingDir(PathBuf);
 impl StagingDir {
-	/// Each task has its own, as a cancelled one may still be packing
+	/// Each task has its own, as a cancelled one may still be packing. The command line can also run at the same time as the app.
 	fn new(transaction: &Transaction) -> Result<StagingDir, PublishError> {
-		let path = app_data!().staging_dir().join(format!("gmpublisher_publishing_{}", transaction.id));
-		std::fs::create_dir_all(&path)?;
-		Ok(StagingDir(path))
+		let name = format!("gmpublisher_publishing_{}_{}", std::process::id(), transaction.id);
+		StagingDir::create(&app_data!().staging_dirs(), &name)
+	}
+
+	/// Uses the first directory that is writable
+	fn create(dirs: &[PathBuf], name: &str) -> Result<StagingDir, PublishError> {
+		for dir in dirs {
+			let path = dir.join(name);
+			std::fs::remove_dir_all(&path).ok(); // left behind by a crash
+			match std::fs::create_dir_all(&path) {
+				Ok(()) => return Ok(StagingDir(path)),
+				Err(error) => {
+					eprintln!("Failed to create {}: {}", path.display(), error);
+				}
+			}
+		}
+		Err(PublishError::IOError)
 	}
 }
 impl Drop for StagingDir {
@@ -223,9 +249,26 @@ impl Drop for StagingDir {
 	}
 }
 
+const DEFAULT_DESCRIPTION: &str = "Uploaded with [url=https://github.com/WilliamVenner/gmpublisher]gmpublisher[/url]";
+
+// The limits of Steam, in bytes
+const TITLE_MAX_LEN: usize = 128;
+const DESCRIPTION_MAX_LEN: usize = 7999;
+const CHANGES_MAX_LEN: usize = 7999;
+
+/// Steamworks panics when Steam refuses a text
+fn check_text(text: &str, max_len: usize) -> Result<(), PublishError> {
+	if text.len() > max_len || text.contains('\0') {
+		let excerpt: String = text.chars().filter(|char| !char.is_control()).take(40).collect();
+		return Err(PublishError::TextTooLong(excerpt + "..."));
+	}
+	Ok(())
+}
+
 pub enum WorkshopUpdateType {
 	Creation {
 		title: String,
+		description: Option<String>,
 		path: ContentPath,
 		tags: Vec<String>,
 		addon_type: String,
@@ -255,6 +298,7 @@ impl Steam {
 		let update_handle = match details {
 			Creation {
 				title,
+				description,
 				path,
 				mut tags,
 				addon_type,
@@ -271,7 +315,7 @@ impl Steam {
 					.title(&title)
 					.preview_path(&preview)
 					.tags(tags, false)
-					.description("Uploaded with [url=https://github.com/WilliamVenner/gmpublisher]gmpublisher[/url]")
+					.description(description.as_deref().unwrap_or(DEFAULT_DESCRIPTION))
 					.submit(None, move |result| {
 						let _ = tx.send(result);
 					})
@@ -389,12 +433,12 @@ impl Steam {
 }
 
 #[tauri::command]
-pub fn verify_whitelist(path: PathBuf) -> Result<(Vec<GMAEntry>, u64), PublishError> {
+pub fn verify_whitelist(path: PathBuf, addon_ignore: Vec<String>) -> Result<(Vec<GMAEntry>, u64), PublishError> {
 	if !path.is_dir() || !path.is_absolute() {
 		return Err(PublishError::InvalidContentPath);
 	}
 
-	let ignore = app_data!().settings.read().ignore_globs.clone();
+	let ignore = with_global_ignore(addon_ignore);
 
 	let mut size = 0;
 	let mut failed_extra = false;
@@ -433,8 +477,6 @@ pub fn verify_whitelist(path: PathBuf) -> Result<(Vec<GMAEntry>, u64), PublishEr
 		}
 	}
 
-	// TODO some tasks shouldnt be cancelable (i.e. showing the cross button)
-
 	if failed.is_empty() {
 		if files.is_empty() {
 			Err(PublishError::NoEntries)
@@ -452,51 +494,189 @@ pub fn verify_whitelist(path: PathBuf) -> Result<(Vec<GMAEntry>, u64), PublishEr
 	}
 }
 
-#[tauri::command]
-pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId) -> u32 {
-	let transaction = transaction!();
-	let id = transaction.id;
+/// Adds the patterns ignored for every addon to those of one addon
+fn with_global_ignore(mut addon_ignore: Vec<String>) -> Vec<String> {
+	addon_ignore.extend_from_slice(&app_data!().settings.read().ignore_globs);
+	addon_ignore
+}
 
-	rayon::spawn(move || {
+/// An addon to create or to update on the Workshop
+pub struct Publication {
+	pub content_path: PathBuf,
+	pub icon_path: Option<PathBuf>,
+	pub title: String,
+	/// Only for a new addon
+	pub description: Option<String>,
+	pub tags: Vec<String>,
+	pub addon_type: String,
+	pub upscale: bool,
+	pub update_id: Option<PublishedFileId>,
+	pub changes: Option<String>,
+	/// The patterns ignored for this addon only
+	pub addon_ignore: Vec<String>,
+}
+impl Publication {
+	/// Returns the id of the addon and whether the user has to accept the Workshop legal agreement
+	pub fn run(self, transaction: &Transaction) -> Result<(PublishedFileId, bool), PublishError> {
 		if !steam!().initialized() {
-			transaction.error(PublishError::SteamError(SteamError::NoConnection).to_string(), turbonone!());
-			return;
+			return Err(PublishError::SteamError(SteamError::NoConnection));
 		}
 
-		let prepared = StagingDir::new(&transaction).and_then(|staging| {
-			let preview = WorkshopIcon::new(icon_path, upscale)?.into_path(&staging.0)?;
-			Ok((staging, preview))
-		});
-		let (_staging, preview) = match prepared {
-			Ok(prepared) => prepared,
-			Err(error) => {
-				transaction.error(error.to_string(), turbonone!());
-				return;
+		let description = self.description.filter(|description| !description.trim().is_empty());
+		if self.update_id.is_none() {
+			check_text(&self.title, TITLE_MAX_LEN)?;
+			check_text(description.as_deref().unwrap_or_default(), DESCRIPTION_MAX_LEN)?;
+		}
+		check_text(self.changes.as_deref().unwrap_or_default(), CHANGES_MAX_LEN)?;
+
+		let staging = StagingDir::new(transaction)?;
+
+		let icon = match self.icon_path {
+			Some(icon_path) => {
+				transaction.status("PUBLISH_PROCESSING_ICON");
+				Some(WorkshopIcon::new(icon_path, self.upscale)?)
 			}
+			None if self.update_id.is_none() => Some(WorkshopIcon::Default),
+			None => None,
 		};
+		let preview = icon.map(|icon| icon.into_path(&staging.0)).transpose()?;
+
+		transaction.status("PUBLISH_PACKING");
+
+		// Apart from the icon, which isn't part of the content
+		let content_dir = staging.0.join("content");
+		std::fs::create_dir(&content_dir)?;
+
+		let gma = GMAFile {
+			// TODO convert to GMAFile::new()
+			path: content_dir.join("gmpublisher.gma"),
+			size: 0,
+			id: None,
+			metadata: Some(GMAMetadata::Standard {
+				title: self.title.clone(),
+				addon_type: self.addon_type.clone(),
+				tags: self.tags.clone(),
+				ignore: with_global_ignore(self.addon_ignore),
+			}),
+			entries: None,
+			pointers: GMAFilePointers::default(),
+			version: 3,
+			extracted_name: String::new(),
+			modified: None,
+			membuffer: None,
+		};
+		gma.create(&self.content_path, transaction.clone())?;
+
+		let path = ContentPath::new(content_dir)?;
 
 		// Steam can't take an upload back, so the task can no longer be cancelled after this point
 		if transaction.aborted() {
-			return;
+			return Err(GMAError::Cancelled.into());
 		}
 		transaction.status("PUBLISH_STARTING");
 
-		let result = steam!().update_icon(addon_id, &preview, &transaction);
+		if let Some(id) = self.update_id {
+			let legal_agreement = steam!().update(
+				id,
+				WorkshopUpdateType::Update {
+					path,
+					tags: self.tags,
+					addon_type: self.addon_type,
+					preview,
+					changes: self.changes,
+				},
+				transaction,
+			)?;
+			return Ok((id, legal_agreement));
+		}
 
-		match result {
-			Ok(legal_agreement) => {
-				if legal_agreement {
-					crate::path::open("https://steamcommunity.com/workshop/workshoplegalagreement");
+		let (id, result) = steam!().publish(
+			WorkshopUpdateType::Creation {
+				title: self.title,
+				description,
+				path,
+				tags: self.tags,
+				addon_type: self.addon_type,
+				preview: preview.expect("New addons always have an icon"),
+			},
+			transaction,
+		);
+		match (id, result) {
+			(Some(id), Ok(legal_agreement)) => Ok((id, legal_agreement)),
+			(id, result) => {
+				let error = result.err().unwrap_or(PublishError::SteamError(SteamError::Generic));
+				// After a timeout the upload may still have succeeded, so the item isn't deleted
+				if !matches!(error, PublishError::SteamError(SteamError::Timeout)) {
+					if let Some(id) = id {
+						steam!().client().ugc().delete_item(id, |_| {});
+					}
 				}
-				transaction.finished(turbonone!());
+				Err(error)
 			}
-			Err(error) => {
-				transaction.error(error.to_string(), turbonone!());
-			}
-		};
+		}
+	}
+}
+
+lazy_static! {
+	/// Publications run one after the other. Each one holds a reference until it is over.
+	static ref QUEUE: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
+}
+
+/// Runs a publication after those already in the queue.
+/// It waits on its own thread, because blocking the threads of rayon would freeze the rest of the app.
+fn enqueue<F>(publication: F) -> u32
+where
+	F: FnOnce(&Transaction) -> Result<(), PublishError> + Send + 'static,
+{
+	let transaction = transaction!();
+	let id = transaction.id;
+	let queue = QUEUE.clone();
+
+	std::thread::spawn(move || {
+		let _turn = queue.try_lock().unwrap_or_else(|| {
+			transaction.status("queued");
+			queue.lock()
+		});
+
+		// Cancelled while it was waiting
+		if transaction.aborted() {
+			return;
+		}
+
+		match publication(&transaction) {
+			Ok(()) => transaction.finished(turbonone!()),
+			// Unless it was cancelled, or packing has already reported the error
+			Err(error) if !transaction.aborted() => transaction.error(error.to_string(), turbonone!()),
+			Err(_) => {}
+		}
 	});
 
 	id
+}
+
+pub const LEGAL_AGREEMENT_URL: &str = "https://steamcommunity.com/workshop/workshoplegalagreement";
+
+#[tauri::command]
+pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId) -> u32 {
+	enqueue(move |transaction| {
+		if !steam!().initialized() {
+			return Err(PublishError::SteamError(SteamError::NoConnection));
+		}
+
+		let staging = StagingDir::new(transaction)?;
+		let icon = WorkshopIcon::new(icon_path, upscale)?.into_path(&staging.0)?;
+
+		// Steam can't take an upload back, so the task can no longer be cancelled after this point
+		if transaction.aborted() {
+			return Err(GMAError::Cancelled.into());
+		}
+		transaction.status("PUBLISH_STARTING");
+
+		if steam!().update_icon(addon_id, &icon, transaction)? {
+			crate::path::open(LEGAL_AGREEMENT_URL);
+		}
+		Ok(())
+	})
 }
 
 #[tauri::command]
@@ -504,146 +684,52 @@ pub fn publish(
 	content_path_src: PathBuf,
 	icon_path: Option<PathBuf>,
 	title: String,
+	description: Option<String>,
 	tags: Vec<String>,
 	addon_type: String,
 	upscale: bool,
 	update_id: Option<PublishedFileId>,
 	changes: Option<String>,
+	addon_ignore: Vec<String>,
 ) -> u32 {
-	let transaction = transaction!();
-	let id = transaction.id;
-
-	let is_updating = update_id.is_some();
-
-	rayon::spawn(move || {
-		if !steam!().initialized() {
-			transaction.error(PublishError::SteamError(SteamError::NoConnection).to_string(), turbonone!());
-			return;
-		}
-
-		if icon_path.is_some() {
-			transaction.status("PUBLISH_PROCESSING_ICON");
-		}
-
-		// The icon has to be ready before the item is created, or a failure would leave an empty item on the Workshop
-		let prepared = StagingDir::new(&transaction).and_then(|staging| {
-			let icon = match icon_path {
-				Some(icon_path) => Some(WorkshopIcon::new(icon_path, upscale)?),
-				None if is_updating => None,
-				None => Some(WorkshopIcon::Default),
-			};
-			let preview = icon.map(|icon| icon.into_path(&staging.0)).transpose()?;
-			Ok((staging, preview))
-		});
-		let (staging, preview) = match prepared {
-			Ok(prepared) => prepared,
-			Err(error) => {
-				transaction.error(error.to_string(), turbonone!());
-				return;
-			}
+	enqueue(move |transaction| {
+		let publication = Publication {
+			content_path: content_path_src.clone(),
+			icon_path,
+			title,
+			description,
+			tags,
+			addon_type,
+			upscale,
+			update_id,
+			changes,
+			addon_ignore: addon_ignore.clone(),
 		};
+		let (id, legal_agreement) = publication.run(transaction)?;
 
-		transaction.status("PUBLISH_PACKING");
+		if legal_agreement {
+			crate::path::open(LEGAL_AGREEMENT_URL);
+		}
+
+		// Updating many addons in a row shouldn't open as many pages: only the last one does.
+		// The two references are the queue itself and this publication.
+		if update_id.is_none() || Arc::strong_count(&QUEUE) == 2 {
+			crate::path::open(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", id.0));
+		}
 
 		{
-			let gma = GMAFile {
-				// TODO convert to GMAFile::new()
-				path: staging.0.join("gmpublisher.gma"),
-				size: 0,
-				id: None,
-				metadata: Some(GMAMetadata::Standard {
-					title: title.clone(),
-					addon_type: addon_type.clone(),
-					tags: tags.clone(),
-					ignore: app_data!().settings.read().ignore_globs.clone(),
-				}),
-				entries: None,
-				pointers: GMAFilePointers::default(),
-				version: 3,
-				extracted_name: String::new(),
-				modified: None,
-				membuffer: None,
-			};
-
-			if let Err(error) = gma.create(&content_path_src, transaction.clone()) {
-				if !transaction.aborted() {
-					transaction.error(error.to_string(), turbonone!());
-				}
-				return;
+			let mut settings = app_data!().settings.write();
+			settings.my_workshop_local_paths.insert(id, content_path_src);
+			// The form saves the patterns itself for an existing addon, but a new one had no id until now
+			if update_id.is_none() && !addon_ignore.is_empty() {
+				settings.addon_ignore_globs.insert(id, addon_ignore);
 			}
 		}
+		ignore! { app_data!().settings.read().save() };
+		app_data!().send();
 
-		let content_path = match ContentPath::new(staging.0.clone()) {
-			Ok(content_path) => content_path,
-			Err(error) => {
-				transaction.error(error.to_string(), turbonone!());
-				return;
-			}
-		};
-
-		// Steam can't take an upload back, so the task can no longer be cancelled after this point
-		if transaction.aborted() {
-			return;
-		}
-		transaction.status("PUBLISH_STARTING");
-
-		let (id, result) = if let Some(id) = update_id {
-			(
-				update_id,
-				steam!().update(
-					id,
-					WorkshopUpdateType::Update {
-						path: content_path,
-						tags,
-						addon_type,
-						preview,
-						changes,
-					},
-					&transaction,
-				),
-			)
-		} else {
-			steam!().publish(
-				WorkshopUpdateType::Creation {
-					title,
-					path: content_path,
-					tags,
-					addon_type,
-					preview: preview.unwrap(),
-				},
-				&transaction,
-			)
-		};
-
-		match result {
-			Ok(legal_agreement) => {
-				if legal_agreement {
-					crate::path::open("https://steamcommunity.com/workshop/workshoplegalagreement");
-				}
-
-				let id = id.unwrap();
-
-				crate::path::open(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", id.0));
-
-				transaction.finished(turbonone!());
-
-				app_data!().settings.write().my_workshop_local_paths.insert(id, content_path_src);
-				ignore! { app_data!().settings.read().save() };
-				app_data!().send();
-			}
-			Err(error) => {
-				transaction.error(error.to_string(), turbonone!());
-				// After a timeout the upload may still have succeeded, so the item isn't deleted
-				if !is_updating && !matches!(error, PublishError::SteamError(SteamError::Timeout)) {
-					if let Some(id) = id {
-						steam!().client().ugc().delete_item(id, |_| {});
-					}
-				}
-			}
-		};
-	});
-
-	id
+		Ok(())
+	})
 }
 
 #[tauri::command]
@@ -678,6 +764,44 @@ pub fn verify_icon(path: PathBuf) -> Result<(String, bool), Transaction> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn test_dir(name: &str) -> PathBuf {
+		let dir = std::env::temp_dir().join(format!("gmpublisher_test_{}_{}", name, std::process::id()));
+		std::fs::remove_dir_all(&dir).ok();
+		std::fs::create_dir_all(&dir).unwrap();
+		dir
+	}
+
+	#[test]
+	fn staging_falls_back_and_cleans_up() {
+		let root = test_dir("staging");
+		std::fs::write(root.join("not_a_dir"), "").unwrap();
+
+		let staging = StagingDir::create(&[root.join("not_a_dir"), root.join("new")], "task").ok().unwrap();
+		assert_eq!(staging.0, root.join("new/task"));
+
+		let icon = WorkshopIcon::Default.into_path(&staging.0).ok().unwrap();
+		assert_eq!(std::fs::read(&icon).unwrap(), WORKSHOP_DEFAULT_ICON);
+
+		// The original may be out of reach for Steam
+		let custom = root.join("custom.png");
+		std::fs::write(&custom, WORKSHOP_DEFAULT_ICON).unwrap();
+		let staged = WorkshopIcon::new(&custom, false).and_then(|icon| icon.into_path(&staging.0)).ok().unwrap();
+		assert_eq!(staged, staging.0.join("icon.png"));
+
+		drop(staging);
+		assert!(!root.join("new/task").exists());
+		assert!(StagingDir::create(&[root.join("not_a_dir")], "task").is_err());
+		std::fs::remove_dir_all(root).unwrap();
+	}
+
+	#[test]
+	fn long_texts_are_refused() {
+		assert!(check_text(&"a".repeat(128), TITLE_MAX_LEN).is_ok());
+		// Steam counts bytes, not characters
+		assert!(check_text(&"é".repeat(65), TITLE_MAX_LEN).is_err());
+		assert!(check_text("a\0b", TITLE_MAX_LEN).is_err());
+	}
 
 	#[test]
 	fn unwritable_default_icon_is_an_error() {
