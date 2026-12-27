@@ -1,5 +1,6 @@
 <script context="module">
-	export const isPublishing = writable(false);
+	// What is being published or waiting in the queue: the ids of the addons, or the paths of the new ones
+	export const publishing = writable([]);
 	export const remountAddonScroller = writable(false);
 </script>
 
@@ -34,10 +35,15 @@
 	let gmaSize;
 	let readyForPublish = false;
 	let ignoreGlobs = AppSettings.ignore_globs;
+	let addonIgnoreGlobs = [];
+	let thisAddonOnly = false;
 
 	let titleInput;
 	let addonTypeInput;
-	let changeLog;
+	let notes = ''; // the changelog of an update, or the description of a new addon
+
+	$: publishingKey = $updatingAddon ? $updatingAddon.id : pathValue;
+	$: isPublishing = $publishing.includes(publishingKey);
 
 	let upscale;
 	let canUpscale = false;
@@ -78,8 +84,12 @@
 		canUpscale = false;
 	}
 
+	let lastCheck = 0;
 	function checkPath(path, successSound) {
-		return invoke('verify_whitelist', { path }).then(([entries, size]) => {
+		// The form may have moved on to another folder or addon by the time this one is checked
+		const check = ++lastCheck;
+		return invoke('verify_whitelist', { path, addonIgnore: addonIgnoreGlobs }).then(([entries, size]) => {
+			if (check !== lastCheck) return;
 
 			$gmaEntries = entries;
 			gmaSize = size;
@@ -94,6 +104,7 @@
 			checkForm();
 
 		}, (err) => {
+			if (check !== lastCheck) return;
 
 			$gmaEntries = [];
 			pathValue = pathInput.value;
@@ -147,49 +158,68 @@
 		invoke('open', { path: pathValue });
 	}
 
-	async function ignoreKeyPress(e) {
+	async function updateIgnoreGlobs(globs, addonOnly) {
+		if (addonOnly) {
+			addonIgnoreGlobs = globs;
+			// A new addon has no id yet, its patterns are saved once it is published
+			if ($updatingAddon) AppSettings.addon_ignore_globs[$updatingAddon.id] = globs;
+		} else {
+			AppSettings.ignore_globs = ignoreGlobs = globs;
+		}
+		await invoke('update_settings', { settings: AppSettings });
+		if (pathValue.length > 0) checkPath(pathValue);
+	}
+	function ignoreKeyPress(e) {
 		if (e.which === 13 || e.keyCode === 13 || e.key === 'Enter') {
 			e.preventDefault();
 			const ignore = this.value.trim();
-			if (ignore.length > 0 && AppSettings.ignore_globs.findIndex(s => s === ignore) === -1) {
-				AppSettings.ignore_globs.push(ignore);
-				ignoreGlobs = AppSettings.ignore_globs;
-				await invoke('update_settings', { settings: AppSettings });
-				if (pathValue.length > 0) checkPath(pathValue);
+			const globs = thisAddonOnly ? addonIgnoreGlobs : AppSettings.ignore_globs;
+			if (ignore.length > 0 && !globs.includes(ignore)) {
+				updateIgnoreGlobs([...globs, ignore], thisAddonOnly);
 			}
 			this.value = '';
 		}
 	}
-	async function removeIgnore() {
-		const ignore = this.innerText;
-		const index = AppSettings.ignore_globs.findIndex(s => s === ignore);
-		if (index !== -1) {
-			AppSettings.ignore_globs.splice(index, 1);
-			ignoreGlobs = AppSettings.ignore_globs;
-			await invoke('update_settings', { settings: AppSettings });
-			if (pathValue.length > 0) checkPath(pathValue);
-		}
+	function removeIgnore(ignore, addonOnly) {
+		const globs = addonOnly ? addonIgnoreGlobs : AppSettings.ignore_globs;
+		updateIgnoreGlobs(globs.filter(glob => glob !== ignore), addonOnly);
 	}
 
-	function listenPublish(transaction) {
-		transaction.listen(event => {
-			if (event.finished) {
-				$remountAddonScroller = true;
-				Steam.MyWorkshop = [];
-			}
-
-			if (event.finished || event.error || event.cancelled) {
-				$isPublishing = false;
-			}
-		});
-	}
-
-	async function publish() {
-		if (!readyForPublish || $isPublishing) return;
-		$isPublishing = true;
+	function startPublishing(command, args, defaultStatus) {
+		const key = publishingKey;
+		const stopPublishing = () => $publishing = $publishing.filter(other => other !== key);
+		$publishing = [...$publishing, key];
 		playSound('success');
 
-		invoke('publish', {
+		// The form may show another addon by the time this one leaves the queue
+		const size = gmaSize ?? 0;
+
+		invoke(command, args).then(transactionId => {
+			const transaction = new Transaction(transactionId, transaction => {
+				return $_(transaction.status ?? defaultStatus, { values: {
+					pct: transaction.progress,
+					data: filesize((transaction.progress / 100) * size),
+					dataTotal: filesize(size)
+				}});
+			}, titleInput.value.trim());
+
+			transaction.listen(event => {
+				if (event.finished) {
+					$remountAddonScroller = true;
+					Steam.MyWorkshop = [];
+				}
+
+				if (event.finished || event.error || event.cancelled) {
+					stopPublishing();
+				}
+			});
+		}, stopPublishing);
+	}
+
+	function publish() {
+		if (!readyForPublish || isPublishing) return;
+
+		startPublishing('publish', {
 
 			contentPathSrc: pathValue,
 
@@ -200,20 +230,13 @@
 			iconPath: gmaIconPath,
 			upscale: canUpscale && upscale.checked,
 
-			updateId: $updatingAddon ? ((await $updatingAddon).id) : undefined,
-			changes: changeLog ? changeLog.value : null,
+			updateId: $updatingAddon?.id,
+			changes: $updatingAddon ? notes : null,
+			description: $updatingAddon ? null : notes,
 
-		}).then(transactionId => {
-			const transaction = new Transaction(transactionId, transaction => {
-				return $_(transaction.status ?? 'PUBLISH_PACKING', { values: {
-					pct: transaction.progress,
-					data: filesize((transaction.progress / 100) * gmaSize),
-					dataTotal: filesize(gmaSize)
-				}});
-			});
+			addonIgnore: addonIgnoreGlobs,
 
-			listenPublish(transaction);
-		});
+		}, 'PUBLISH_PACKING');
 	}
 
 	function isFormValid() {
@@ -242,13 +265,16 @@
 
 	const tagSearchMax = Math.max(addonTypes.length, addonTags.length);
 	onMount(() => updatingAddon.subscribe(async updatingAddon => {
-		if (changeLog) changeLog.value = '';
+		lastCheck++;
+		notes = '';
+		$gmaEntries = [];
+		gmaSize = null;
+		ignoreGlobs = AppSettings.ignore_globs;
+		addonIgnoreGlobs = AppSettings.addon_ignore_globs[updatingAddon?.id] ?? [];
 
 		if (!updatingAddon) {
 			gmaIconPath = null;
 			gmaIconBase64 = null;
-			$gmaEntries = [];
-			gmaSize = null;
 			readyForPublish = false;
 			titleInput.value = '';
 			addonTypeInput.value = 'default';
@@ -306,28 +332,16 @@
 		checkForm(false);
 	}));
 
-	async function publishIcon() {
-		if ($isPublishing || !gmaIconPath || !$updatingAddon) return;
-		$isPublishing = true;
-		playSound('success');
+	function publishIcon() {
+		if (isPublishing || !gmaIconPath || !$updatingAddon) return;
 
-		invoke('publish_icon', {
+		startPublishing('publish_icon', {
 
 			iconPath: gmaIconPath,
 			upscale: canUpscale && upscale.checked,
-			addonId: (await $updatingAddon).id,
+			addonId: $updatingAddon.id,
 
-		}).then(transactionId => {
-			const transaction = new Transaction(transactionId, transaction => {
-				return $_(transaction.status ?? 'PUBLISH_PROCESSING_ICON', { values: {
-					pct: transaction.progress,
-					data: filesize((transaction.progress / 100) * gmaSize),
-					dataTotal: filesize(gmaSize)
-				}});
-			});
-
-			listenPublish(transaction);
-		});
+		}, 'PUBLISH_PROCESSING_ICON');
 	}
 </script>
 
@@ -363,7 +377,7 @@
 			{:else}
 				<div id="icon-browse" on:click={browseIcon}><Icon name="Folder" size="1rem"/>{$_('browse')}</div>
 			{/if}
-			{#if $updatingAddon && !$isPublishing}
+			{#if $updatingAddon && !isPublishing}
 				<div id="icon-publish" on:click={publishIcon} use:tippy={$_('publish_icon')} class:disabled={gmaIconPath == null}><Icon name="CloudUpload" size="1rem"/></div>
 			{/if}
 		</div>
@@ -381,7 +395,7 @@
 		</div>
 
 		<span use:tippy={$updatingAddon ? $_('update_addon_title_via_steam') : null}>
-			<input type="text" id="title" placeholder={$_('addon_title')} disabled={$updatingAddon} bind:this={titleInput} on:input={checkForm} on:change={checkForm}/>
+			<input type="text" id="title" placeholder={$_('addon_title')} disabled={$updatingAddon} maxlength="128" bind:this={titleInput} on:input={checkForm} on:change={checkForm}/>
 		</span>
 
 		<select id="addon-type" bind:this={addonTypeInput} on:blur={checkForm} on:change={checkForm}>
@@ -425,16 +439,16 @@
 		</div>
 
 		{#if $updatingAddon}
-			<div id="publish-btn" on:click={publish} class:disabled={!readyForPublish || $isPublishing} use:tippyFollow={$_('update_warning', { values: { title: $updatingAddon.title, id: $updatingAddon.id } })}>
-				{#if $isPublishing}
+			<div id="publish-btn" on:click={publish} class:disabled={!readyForPublish || isPublishing} use:tippyFollow={$_('update_warning', { values: { title: $updatingAddon.title, id: $updatingAddon.id } })}>
+				{#if isPublishing}
 					<Loading size="1.1rem"/>
 				{:else}
 					<Icon name="CloudUpload" size="1.1rem"/>{$_('update_exclamation')}
 				{/if}
 			</div>
 		{:else}
-			<div id="publish-btn" on:click={publish} class:disabled={!readyForPublish || $isPublishing}>
-				{#if $isPublishing}
+			<div id="publish-btn" on:click={publish} class:disabled={!readyForPublish || isPublishing}>
+				{#if isPublishing}
 					<Loading size="1.1rem"/>
 				{:else}
 					<Icon name="CloudUpload" size="1.1rem"/>{$_('publish_exclamation')}
@@ -446,20 +460,25 @@
 	<div id="middle-column">
 		<FileBrowser fileSelect={path => onPathChanged(path)} background={true} browsePath={pathValue.length > 0 ? pathValue : null} entriesList={gmaEntries} {openEntry} open={openAddon} size={gmaSize}/>
 
-		{#if $updatingAddon}
-			<div id="changes-container">
-				<textarea id="changes" bind:this={changeLog} required></textarea>
-				<div>{$_('changelog')}</div>
-			</div>
-		{/if}
+		<div id="changes-container">
+			<textarea id="changes" bind:value={notes} aria-label={$_($updatingAddon ? 'changelog' : 'description')} maxlength="7999"></textarea>
+			<div class:hidden={notes.length > 0}>{$_($updatingAddon ? 'changelog' : 'description')}</div>
+		</div>
 	</div>
 
 	<div id="ignore">
 		<div class="title">{$_('ignored_file_patterns')}</div>
 		<input type="text" placeholder={$_('add_ellipsis')} on:keypress={ignoreKeyPress}/>
+		<label>
+			<input type="checkbox" bind:checked={thisAddonOnly}/>
+			{$_('this_addon_only')}
+		</label>
 		<div class="hide-scroll">
+			{#each addonIgnoreGlobs as ignore}
+				<div class="addon" use:tippyFollow={$_('ignored_for_this_addon')} on:click={() => removeIgnore(ignore, true)}>{ignore}</div>
+			{/each}
 			{#each ignoreGlobs as ignore}
-				<div on:click={removeIgnore}>{ignore}</div>
+				<div on:click={() => removeIgnore(ignore, false)}>{ignore}</div>
 			{/each}
 			{#each window.DEFAULT_IGNORE_GLOBS as ignore}
 				<div class="default" use:tippyFollow={$_('ignored_for_convenience')}>{ignore}</div>
@@ -698,11 +717,21 @@
 		text-align: center;
 		margin-bottom: 1rem;
 	}
+	#ignore > label {
+		display: flex;
+		align-items: center;
+		cursor: pointer;
+		margin-top: .75rem;
+		font-size: .9em;
+	}
+	#ignore > label > input {
+		margin-right: .5rem;
+	}
 	#ignore > .hide-scroll {
 		flex: 1;
 		flex-basis: 0;
 		overflow: auto;
-		margin-top: 1rem;
+		margin-top: .75rem;
 		background-color: #292929;
 		box-shadow: inset 0 0 6px 2px rgb(0 0 0 / 20%);
 		border: 1px solid #101010;
@@ -717,6 +746,9 @@
 	}
 	#ignore > .hide-scroll > div:not(.default) {
 		cursor: pointer;
+	}
+	#ignore > .hide-scroll > div.addon {
+		box-shadow: inset 3px 0 0 var(--neutral);
 	}
 	#ignore > .hide-scroll > div.default {
 		color: rgba(255,255,255,.5);
@@ -777,7 +809,7 @@
 		height: min-content;
 		z-index: 2;
 	}
-	#changes-container:focus-within > div, #changes:not(:invalid) + div {
+	#changes-container:focus-within > div, #changes-container > div.hidden {
 		opacity: 0;
 	}
 	#changes {

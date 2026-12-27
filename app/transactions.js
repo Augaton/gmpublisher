@@ -46,7 +46,7 @@ function checkOrphanQueue(transaction, id) {
 const dedup = {};
 
 class Transaction {
-	constructor(id, TASK_statusTextFn) {
+	constructor(id, TASK_statusTextFn, TASK_label) {
 		if (id === null || id == undefined) return;
 
 		if (id !== -1 && id in dedup) {
@@ -56,6 +56,7 @@ class Transaction {
 		}
 
 		this.id = id;
+		this.label = TASK_label;
 		this.callbacks = [];
 		this.progress = 0;
 		this.finished = false;

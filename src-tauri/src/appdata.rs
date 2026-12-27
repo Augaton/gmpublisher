@@ -86,6 +86,8 @@ pub struct Settings {
 	pub create_folder_on_extract: bool,
 
 	pub ignore_globs: Vec<String>,
+	/// Patterns ignored in addition to `ignore_globs`, for one addon only
+	pub addon_ignore_globs: HashMap<PublishedFileId, Vec<String>>,
 
 	pub my_workshop_local_paths: HashMap<PublishedFileId, PathBuf>,
 	pub upscale_addon_icon: bool,
@@ -116,6 +118,7 @@ impl Default for Settings {
 			create_folder_on_extract: true,
 
 			ignore_globs: Vec::new(),
+			addon_ignore_globs: HashMap::new(),
 			my_workshop_local_paths: HashMap::new(),
 			upscale_addon_icon: true,
 
@@ -184,6 +187,7 @@ impl Settings {
 		self.destinations.retain(|dir| dir.is_absolute() && dir.is_dir());
 		// Keep missing directories: they may be on a drive that isn't plugged in right now
 		self.my_workshop_local_paths.retain(|_, dir| dir.is_absolute());
+		self.addon_ignore_globs.retain(|_, globs| !globs.is_empty());
 
 		match &self.extract_destination {
 			ExtractDestination::Directory(path) => {
@@ -529,14 +533,16 @@ mod tests {
 		assert!(Settings::load(&path).ignore_globs.is_empty());
 		assert!(!backup.exists());
 
-		let settings = Settings {
+		let mut settings = Settings {
 			ignore_globs: vec!["*.md".to_string()],
 			..Default::default()
 		};
+		settings.addon_ignore_globs.insert(PublishedFileId(1), vec!["lua/dev/*".to_string()]);
 		settings.save_to(&path).unwrap();
 
 		let loaded = Settings::load(&path);
 		assert_eq!(loaded.ignore_globs, settings.ignore_globs);
+		assert_eq!(loaded.addon_ignore_globs, settings.addon_ignore_globs);
 		assert!(!backup.exists());
 
 		let truncated = fs::read(&path).unwrap()[..40].to_vec();

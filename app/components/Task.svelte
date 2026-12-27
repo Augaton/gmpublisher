@@ -93,6 +93,9 @@
 				<Icon name="Check" id="finished" stroke-width="3"/>
 				<Icon name="CircleAlert" id="error" stroke-width="3"/>
 			</div>
+			{#if transaction?.label}
+				<span id="label">{transaction.label}</span>
+			{/if}
 			{#if error}
 				{translateError(...error)}
 			{:else if cancelled}
@@ -173,6 +176,15 @@
 		justify-content: center;
 		align-items: center;
 		text-shadow: 0px 1px 0px rgba(0, 0, 0, 0.6);
+	}
+	.task #label {
+		max-width: 40%;
+		margin-right: .5rem;
+		line-height: 1rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: bold;
 	}
 	.task #cancel {
 		padding: 1rem;

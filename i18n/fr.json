@@ -185,6 +185,7 @@
 	"ERR_DUPLICATE_ENTRIES": "Doublon détecté ({data}). Tous les chemins doivent être uniques et en minuscules.",
 	"ERR_NO_ENTRIES": "Aucune entrée trouvée dans ce chemin.",
 	"ERR_WORKSHOP_LEGAL_AGREEMENT": "Accord juridique du Workshop non accepté.",
+	"ERR_TEXT_TOO_LONG": "Ce texte est trop long pour Steam : {data}",
 
 	"icon_instructions": "Formats : JPG, PNG, GIF\nTaille max : 1 Mo\nRecommandé : 512x512",
 	"addon_title": "Titre...",
@@ -228,11 +229,14 @@
 	"ignored_file_patterns": "Modèles de fichiers ignorés",
 	"show_more": "AFFICHER PLUS",
 	"ignored_for_convenience": "Ce modèle de fichier est ignoré par défaut pour votre confort.",
+	"ignored_for_this_addon": "Ce modèle de fichier n'est ignoré que pour cet addon.",
+	"this_addon_only": "Cet addon uniquement",
 	"file_browser": "Explorateur de fichiers",
 	"file_browser_select": "Déposez un fichier ici ou cliquez pour parcourir",
 	"no_files_found": "Aucun fichier trouvé",
 	"upscale_addon_icon": "Mettre à l'échelle (512x512)",
 	"changelog": "Journal des modifications",
+	"description": "Description",
 	"update_warning": "Vous allez mettre à jour {title} ({id}).",
 
 	"PUBLISH_PACKING": "Compression {pct}% ({data} / {dataTotal})",

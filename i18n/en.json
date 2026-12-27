@@ -185,6 +185,7 @@
 	"ERR_DUPLICATE_ENTRIES": "There is a duplicate entry ({data}) in this content path. All paths must be unique & lowercase. i use arch btw",
 	"ERR_NO_ENTRIES": "There are no entries in this content path.",
 	"ERR_WORKSHOP_LEGAL_AGREEMENT": "Workshop legal agreement not accepted",
+	"ERR_TEXT_TOO_LONG": "This text is too long for Steam: {data}",
 
 	"icon_instructions": "Accepted Formats: JPG, PNG, GIF\nMax Size: 1 MB\nRecommended: 512x512",
 	"addon_title": "Title...",
@@ -228,11 +229,14 @@
 	"ignored_file_patterns": "Ignored File Patterns",
 	"show_more": "SHOW MORE",
 	"ignored_for_convenience": "This file pattern is ignored by default for your convenience.",
+	"ignored_for_this_addon": "This file pattern is only ignored for this addon.",
+	"this_addon_only": "This addon only",
 	"file_browser": "File Browser",
 	"file_browser_select": "Drop a file here or click to browse",
 	"no_files_found": "No files found",
 	"upscale_addon_icon": "Scale to 512x512",
 	"changelog": "Changelog",
+	"description": "Description",
 	"update_warning": "You are pushing an UPDATE to {title} ({id})",
 
 	"PUBLISH_PACKING": "Packing {pct}% ({data} / {dataTotal})",
