@@ -18,40 +18,39 @@
 	export let background = false;
 	export let fileSelect = null;
 
+	function createDir(path, parent) {
+		const dirs = Object.create(null);
+		if (parent) dirs['../'] = parent;
+		// The count and the size include the subfolders
+		return { dirs, files: [], path, count: 0, size: 0 };
+	}
+
 	let browsing;
 	let total_files = 0;
-	let entries = {
-		dirs: Object.create(null),
-		files: [],
-		path: '',
-	};
+	let entries = createDir('');
 
 	function initBrowser(list) {
 		browsing = undefined;
 		total_files = 0;
-		entries = {
-			dirs: Object.create(null),
-			files: [],
-			path: '',
-		};
+		entries = createDir('');
 
 		for (let i = 0; i < list.length; i++) {
 			const entry = list[i];
 			const components = entry.path.split('/');
 			let path = entries;
 			let path_str = '';
+			path.count++;
+			path.size += entry.size;
 			for (let k = 0; k < components.length-1; k++) {
 				const component = components[k];
 				path_str += (k > 0 ? '/' : '') + component;
 
 				if (!(component in path.dirs))
-					path.dirs[component] = {
-						dirs: Object.assign(Object.create(null), { '../': path }),
-						files: [],
-						path: path_str
-					};
+					path.dirs[component] = createDir(path_str, path);
 
 				path = path.dirs[component];
+				path.count++;
+				path.size += entry.size;
 			}
 
 			const name = components[components.length-1];
@@ -131,6 +130,10 @@
 		}
 	}
 
+	function countItems(n) {
+		return n === 1 ? $_('items_one') : $_('items_num', { values: { n } });
+	}
+
 	function countDirs(dirs) {
 		let count = 0;
 		for (let dir in dirs) {
@@ -189,13 +192,15 @@
 						{#if dir !== "../"}
 							<tr on:click={browseDirectory} data-path={dir}>
 								<td><img use:tippyFollow={$_('file_types.folder')} src="/img/silkicons/folder.png" alt=""/></td>
-								<td colspan="3">
+								<td>
 									{#if entries.shortcut}
 										<span class="shortcut">{entries.shortcut}/</span><span>{entries.shortcut_dest}</span>
 									{:else}
 										<span>{dir}</span>
 									{/if}
 								</td>
+								<td class="count"><span>{countItems(entries.count)}</span></td>
+								<td><span>{filesize(entries.size)}</span></td>
 							</tr>
 						{/if}
 					{/each}
@@ -213,7 +218,7 @@
 	</div>
 
 	<div id="ribbon">
-		{total_files === 1 ? $_('items_one') : $_('items_num', { values: { n: total_files } })}&nbsp;&nbsp;∣&nbsp;&nbsp;{$_('items_shown', { values: { n: browsing.files.length + countDirs(browsing.dirs) } })}&nbsp;&nbsp;∣&nbsp;&nbsp;{filesize(size ?? 0)}
+		{countItems(browsing.count)}&nbsp;&nbsp;∣&nbsp;&nbsp;{$_('items_shown', { values: { n: browsing.files.length + countDirs(browsing.dirs) } })}&nbsp;&nbsp;∣&nbsp;&nbsp;{filesize(browsing === entries && size ? size : browsing.size)}
 	</div>
 </main>
 
@@ -242,6 +247,9 @@
 	}
 	#entries > table td:nth-child(1), #entries > table td:nth-child(4) {
 		width: 1px;
+		white-space: nowrap;
+	}
+	#entries > table td.count {
 		white-space: nowrap;
 	}
 	#entries > table td:nth-child(2) {
