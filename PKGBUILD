@@ -3,8 +3,8 @@
 
 pkgname=gmpublisher-improved-bin
 _realname=gmpublisher
-pkgver=3.2.2
-pkgrel=2
+pkgver=3.3.0
+pkgrel=1
 pkgdesc="Workshop Publishing Utility for Garry's Mod, written in Rust & Svelte and powered by Tauri (fork with more features and fixes)"
 arch=('x86_64')
 url="https://github.com/Augaton/gmpublisher"
@@ -17,7 +17,7 @@ options=('!debug' '!strip')
 source=("${_realname}_linux64-${pkgver}.zip::${url}/releases/download/${pkgver}/${_realname}_linux64.zip"
         "LICENSE::${url}/raw/${pkgver}/LICENSE"
         "${_realname}.png::${url}/raw/${pkgver}/src-tauri/icons/128x128.png")
-sha256sums=('a8871f0ddc3f49b2060019a18d6d076134034bc8610cd3118009ad5f1cec21f5'
+sha256sums=('84fc286009c8972f8ec6078e4145a3dca35cd2fce7ad2fc5faf5cfba22b52d72'
             'd1bfc7a749950924bd5d27dee610ac8933f96badc14a774be796e986b9dcd3aa'
             '5e9fb667ca5095013921970c58b53f984f4ba0836edf6b78876e03861b5f4265')
 
