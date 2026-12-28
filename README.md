@@ -57,20 +57,21 @@ Compared with 3.0.0, the original version this fork started from:
 | Pack 4,000 small scripts (16 MB) | 0.09 s | 0.11 s | 0.09 s | 0.09 s |
 | Extract the 216 MB addon | 0.19 s | 0.19 s | 0.20 s | 0.19 s |
 | Decompress three old-format downloads (294 MB) | 3.9 s | 5.7 s | 5.6 s | **3.5 s** |
-| Read a list of 3,000 addons in the interface | 8 ms | **2.5 ms** | **2.5 ms** | Not measured |
+| Receive a list of 3,000 addons in the interface | 17 ms | **11 ms** | **10 ms** | 14 ms |
+| Receive a list of 50 addons in the interface | 4.3 ms | 4.2 ms | 4.2 ms | **1.6 ms** |
 | Open the app | 1.1 s | 1.2 s | 1.2 s | 1.2 s |
-| Open the app when Garry's Mod isn't found | 4.2 s | 4.5 s | 4.5 s | **1.3 s** |
+| Open the app when Garry's Mod isn't found | 4.3 s | 4.2 s | 4.3 s | **1.3 s** |
 | Memory used by the open app | **238 MB** | 247 MB | 249 MB | 251 MB |
 | Checksum at the end of the GMA | Wrong | Correct | Correct | Correct |
 | The Linux ZIP starts on Ubuntu 24.04 and Fedora 43 | No, it needs glibc 2.43 and ICU 78 | Yes | Yes | Yes |
 
-These are median times on a laptop with 2 cores (Intel Core i7-7500U) and an NVMe drive, on Fedora 43. The files to pack or extract weren't in the disk cache. The list of files that the Workshop allows, which the app downloads when it starts, was already loaded. The app was opened without Steam, on a virtual screen in Ubuntu 24.04, and 3.0.0 without the WebKitGTK of its ZIP, which prevents it from starting there. The time to open it ends when its page is displayed. Windows and macOS weren't measured.
+These are median times on a laptop with 2 cores (Intel Core i7-7500U) and an NVMe drive, plugged in, on Fedora 43. The files to pack or extract weren't in the disk cache. The list of files that the Workshop allows, which the app downloads when it starts, was already loaded. The app was opened without Steam, on a virtual screen in Ubuntu 24.04, and 3.0.0 without the WebKitGTK of its ZIP, which prevents it from starting there. The time to open it ends when its page is displayed. Windows and macOS weren't measured.
 
 Up to 3.2.2, the app waited 3 seconds for Steam before it opened its window, if Steam wasn't running and Garry's Mod wasn't found. 3.3.0 doesn't wait.
 
 Decompression is slower in 3.2.1 and 3.2.2 because they include their own copy of liblzma, which is older than the one of Fedora. Since 3.3.0, the app uses the one of the system on Linux, except in the AppImage.
 
-3.3.0 receives the lists of addons in another way, so the test that reads 3,000 of them doesn't apply to it.
+The lists of addons are timed from the request of the interface until it has the whole list. Since 3.3.0, they go through Tauri instead of a local WebSocket: short lists arrive sooner, and very long ones a little later.
 
 ## Installation
 
