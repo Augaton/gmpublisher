@@ -46,26 +46,28 @@ The screenshots show version 2.0.0, so some details have changed.
 
 ### Performance
 
-Compared with 3.0.0, the original version this fork started from:
+Compared with 3.0.0, the original version this fork started from, and with gmad, the tool that comes with Garry's Mod:
 
-| | 3.0.0 | 3.2.1 | 3.2.2 | 3.3.0 |
-|---|---|---|---|---|
-| Pack a 216 MB addon (981 files) | 0.31 s | 0.32 s | **0.24 s** | **0.23 s** |
-| Memory used to pack it | 249 MB | 71 MB | **65 MB** | **64 MB** |
-| Pack 400 MB of textures (100 files) | 0.40 s | 0.31 s | **0.24 s** | **0.23 s** |
-| Memory used to pack them | 424 MB | 107 MB | **92 MB** | **92 MB** |
-| Pack 4,000 small scripts (16 MB) | 0.09 s | 0.11 s | 0.09 s | 0.09 s |
-| Extract the 216 MB addon | 0.19 s | 0.19 s | 0.20 s | 0.19 s |
-| Decompress three old-format downloads (294 MB) | 3.9 s | 5.7 s | 5.6 s | **3.5 s** |
-| Receive a list of 3,000 addons in the interface | 17 ms | **11 ms** | **10 ms** | 14 ms |
-| Receive a list of 50 addons in the interface | 4.3 ms | 4.2 ms | 4.2 ms | **1.6 ms** |
-| Open the app | 1.1 s | 1.2 s | 1.2 s | 1.2 s |
-| Open the app when Garry's Mod isn't found | 4.3 s | 4.2 s | 4.3 s | **1.3 s** |
-| Memory used by the open app | **238 MB** | 247 MB | 249 MB | 251 MB |
-| Checksum at the end of the GMA | Wrong | Correct | Correct | Correct |
-| The Linux ZIP starts on Ubuntu 24.04 and Fedora 43 | No, it needs glibc 2.43 and ICU 78 | Yes | Yes | Yes |
+| | gmad | 3.0.0 | 3.2.1 | 3.2.2 | 3.3.0 |
+|---|---|---|---|---|---|
+| Pack a 216 MB addon (981 files) | 1.84 s | 0.31 s | 0.32 s | **0.24 s** | **0.23 s** |
+| Memory used to pack it | 210 MB | 249 MB | 71 MB | **65 MB** | **64 MB** |
+| Pack 400 MB of textures (100 files) | 3.09 s | 0.40 s | 0.31 s | **0.24 s** | **0.23 s** |
+| Memory used to pack them | 389 MB | 424 MB | 107 MB | **92 MB** | **92 MB** |
+| Pack 4,000 small scripts (16 MB) | 0.43 s | 0.09 s | 0.11 s | 0.09 s | 0.09 s |
+| Extract the 216 MB addon | 0.38 s | 0.19 s | 0.19 s | 0.20 s | 0.19 s |
+| Decompress three old-format downloads (294 MB) | – | 3.9 s | 5.7 s | 5.6 s | **3.5 s** |
+| Receive a list of 3,000 addons in the interface | – | 17 ms | **11 ms** | **10 ms** | 14 ms |
+| Receive a list of 50 addons in the interface | – | 4.3 ms | 4.2 ms | 4.2 ms | **1.6 ms** |
+| Open the app | – | 1.1 s | 1.2 s | 1.2 s | 1.2 s |
+| Open the app when Garry's Mod isn't found | – | 4.3 s | 4.2 s | 4.3 s | **1.3 s** |
+| Memory used by the open app | – | **238 MB** | 247 MB | 249 MB | 251 MB |
+| Checksum at the end of the GMA | Correct | Wrong | Correct | Correct | Correct |
+| The Linux ZIP starts on Ubuntu 24.04 and Fedora 43 | – | No, it needs glibc 2.43 and ICU 78 | Yes | Yes | Yes |
 
 These are median times on a laptop with 2 cores (Intel Core i7-7500U) and an NVMe drive, plugged in, on Fedora 43. The files to pack or extract weren't in the disk cache. The list of files that the Workshop allows, which the app downloads when it starts, was already loaded. The app was opened without Steam, on a virtual screen in Ubuntu 24.04, and 3.0.0 without the WebKitGTK of its ZIP, which prevents it from starting there. The time to open it ends when its page is displayed. Windows and macOS weren't measured.
+
+gmad was measured later on the same day, on the same addons, in turns with 3.3.0, which gave the same results as before within 0.02 s. The time of gmad includes its start, which takes 2 ms. A dash means that gmad doesn't do it, or that it wasn't measured.
 
 Up to 3.2.2, the app waited 3 seconds for Steam before it opened its window, if Steam wasn't running and Garry's Mod wasn't found. 3.3.0 doesn't wait.
 
