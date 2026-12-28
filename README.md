@@ -44,6 +44,29 @@ The screenshots show version 2.0.0, so some details have changed.
 * Use the app in Japanese
 * Many fixes: for example, a full disk no longer publishes a truncated addon
 
+### Performance
+
+Compared with 3.0.0, the original version this fork started from:
+
+| | 3.0.0 | 3.2.1 | 3.2.2 |
+|---|---|---|---|
+| Pack a 216 MB addon (981 files) | 0.39 s | 0.41 s | **0.34 s** |
+| Memory used to pack it | 251 MB | 74 MB | **67 MB** |
+| Pack 400 MB of textures (100 files) | 0.41 s | 0.37 s | **0.30 s** |
+| Memory used to pack them | 427 MB | 111 MB | **95 MB** |
+| Pack 4,000 small scripts (16 MB) | 0.22 s | 0.22 s | 0.21 s |
+| Extract the 216 MB addon | 0.20 s | 0.19 s | 0.19 s |
+| Decompress three old-format downloads (294 MB) | **4.1 s** | 5.3 s | 5.3 s |
+| Read a list of 3,000 addons in the interface | 8 ms | **2.5 ms** | **2.5 ms** |
+| Open the app | 3.3 s | 3.3 s | 3.3 s |
+| Memory used by the open app | **239 MB** | 250 MB | 249 MB |
+| Checksum at the end of the GMA | Wrong | Correct | Correct |
+| The Linux ZIP starts on Ubuntu 24.04 and Fedora 43 | No, it needs glibc 2.43 and ICU 78 | Yes | Yes |
+
+These are median times on a laptop with 2 cores (Intel Core i7-7500U) and an NVMe drive, on Fedora 43. The files to pack or extract weren't in the disk cache. The app was opened without Steam, on a virtual screen in Ubuntu 24.04, and 3.0.0 without the WebKitGTK of its ZIP, which prevents it from starting there. Windows and macOS weren't measured.
+
+Decompression is slower since 3.2.1 because the app now includes its own copy of liblzma, which is older than the one of Fedora.
+
 ## Installation
 
 You need Steam, with an account that owns Garry's Mod. Download the file for your system from the [latest release](https://github.com/Augaton/gmpublisher/releases/latest).

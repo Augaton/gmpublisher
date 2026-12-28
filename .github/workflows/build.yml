@@ -34,7 +34,8 @@ jobs:
             gstreamer1.0-plugins-base \
             gstreamer1.0-plugins-good \
             patchelf \
-            xdg-utils
+            xdg-utils \
+            liblzma-dev # or an old and slow version is included without any warning
 
     - name: Install Rust
       run: |

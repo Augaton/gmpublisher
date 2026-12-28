@@ -26,7 +26,7 @@ serde_json = "1.0"
 turbonone = "0.2.1"
 rayon = "1.5.0"
 parking_lot = { version = "0.11.1", features = ["serde", "deadlock_detection"] }
-xz2 = { version = "0.1.7", features = ["static"] } # or the macOS build needs the liblzma of Homebrew
+xz2 = "0.1.7"
 indexmap = "1.6.2"
 dunce = "1.0.1"
 lazy_static = "1.4.0"
@@ -59,6 +59,11 @@ ureq = "2.9.4"
 regex = "1"
 steamworks = { version = "0.11.0", features = ["serde"] }
 
+
+# The liblzma included in xz2 is from 2020, and much slower than the one of recent Linux distributions.
+# The other systems don't have one: the macOS build would need the one of Homebrew.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+xz2 = { version = "0.1.7", features = ["static"] }
 
 [features]
 # this feature is used for production builds or when `devPath` points to the filesystem
