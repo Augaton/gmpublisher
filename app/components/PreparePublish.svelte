@@ -221,16 +221,30 @@
 		// The form may show another addon by the time this one leaves the queue
 		const size = gmaSize ?? 0;
 
+		// The current step of the upload, and its size once Steam knows it
+		let step;
+		let stepSize = 0;
+
 		invoke(command, args).then(transactionId => {
 			const transaction = new Transaction(transactionId, transaction => {
-				return $_(transaction.status ?? defaultStatus, { values: {
-					pct: transaction.progress,
-					data: filesize((transaction.progress / 100) * size),
+				const pct = transaction.progress;
+				const text = $_(transaction.status ?? defaultStatus, { values: {
+					pct,
+					data: filesize((pct / 100) * size),
 					dataTotal: filesize(size)
 				}});
+				if (stepSize === 0) return text;
+				return `${text} ${pct}% (${filesize((pct / 100) * stepSize, { round: 0 })} / ${filesize(stepSize, { round: 0 })})`;
 			}, titleInput.value.trim());
 
 			transaction.listen(event => {
+				if (event.msg && event.msg !== step) {
+					step = event.msg;
+					stepSize = 0;
+				} else if (event.stream && typeof event.data === 'number') {
+					stepSize = event.data;
+				}
+
 				if (event.finished) {
 					$remountAddonScroller = true;
 					Steam.MyWorkshop = [];

@@ -30,7 +30,8 @@ The screenshots show version 2.0.0, so some details have changed.
 
 ### What this fork adds
 
-* Publish several addons in a row: they wait for their turn in a queue
+* Publish several addons at once: up to three at the same time, and the others wait for their turn in a queue
+* Follow the progress of each upload, with the amount of data that Steam has processed
 * Write the description of a new addon before publishing it
 * See which addons have changed on your computer since you published them, starting from version 3.3.0
 * Drop a folder on the window to publish it, or GMA files to extract them

@@ -3,13 +3,13 @@ use crate::{
 	Transaction, GMOD_APP_ID,
 };
 use image::{DynamicImage, GenericImageView, ImageError, ImageFormat};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex, RwLock};
 use std::{
 	fs::File,
 	io::{BufReader, Read},
 	path::{Path, PathBuf},
 	sync::{
-		mpsc::{self, Receiver, RecvTimeoutError, SendError},
+		mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender},
 		Arc,
 	},
 	time::{Duration, Instant},
@@ -88,9 +88,17 @@ impl From<std::io::Error> for PublishError {
 
 use super::{unpublished, wait_answer, Steam, ANSWER_TIMEOUT};
 
-/// Steam can say that it isn't handling an upload just before it starts or finishes it.
-/// After this long, it has lost it, for example because it was closed.
+/// Steam can say that it isn't handling an upload just before it starts or finishes it, or while it handles another one.
+/// After this long without handling any, it has lost it, for example because it was closed.
 const LOST_UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The last time Steam was handling an upload, whichever it was
+static LAST_UPLOAD_SEEN: Mutex<Option<Instant>> = parking_lot::const_mutex(None);
+
+/// Each upload holds it with the others, except one that has to be alone
+static UPLOADS: RwLock<()> = parking_lot::const_rwlock(());
+
+type UploadResult = Result<(PublishedFileId, bool), SteamError>;
 
 pub struct ContentPath(PathBuf);
 impl std::ops::Deref for ContentPath {
@@ -290,78 +298,109 @@ fn step_progress(last_status: &mut UpdateStatus, status: UpdateStatus, progress:
 	(same_step && total > 0).then(|| progress as f64 / total as f64)
 }
 
+/// Runs an upload at the same time as others. Steam doesn't document whether it always accepts that,
+/// so an upload that it refuses while there are others is done again, alone, once they are over.
+fn upload_with_others<T>(uploads: &RwLock<()>, upload: impl Fn() -> Result<T, PublishError>, waiting: impl FnOnce()) -> Result<T, PublishError> {
+	let with_others = uploads.read();
+	let result = upload();
+	drop(with_others);
+
+	match result {
+		Err(PublishError::SteamError(
+			SteamError::Generic | SteamError::Busy | SteamError::LockingFailed | SteamError::TooManyPending | SteamError::RateLimitExceeded,
+		)) if uploads.try_write().is_none() => {
+			waiting();
+			let _alone = uploads.write();
+			upload()
+		}
+		result => result,
+	}
+}
+
+/// The tags of an addon on the Workshop, where its type is one of them
+fn workshop_tags(tags: &[String], addon_type: &str) -> Vec<String> {
+	let mut tags = tags.to_vec();
+	tags.extend(["Addon".to_string(), addon_type.to_string()]);
+	tags
+}
+
 impl Steam {
 	pub fn update(&self, id: PublishedFileId, details: WorkshopUpdateType, transaction: &Transaction) -> Result<bool, PublishError> {
 		use WorkshopUpdateType::*;
 
-		let (tx, rx) = mpsc::channel();
-		let update_handle = match details {
-			Creation {
-				title,
-				description,
-				path,
-				mut tags,
-				addon_type,
-				preview,
-			} => {
-				tags.reserve(tags.len() + 2);
-				tags.push("Addon".to_string());
-				tags.push(addon_type);
+		self.upload(transaction, |tx| {
+			let update = self.client().ugc().start_item_update(GMOD_APP_ID, id);
+			let done = move |result| {
+				let _ = tx.send(result);
+			};
 
-				self.client()
-					.ugc()
-					.start_item_update(GMOD_APP_ID, id)
-					.content_path(&path)
-					.title(&title)
-					.preview_path(&preview)
-					.tags(tags, false)
+			match &details {
+				Creation {
+					title,
+					description,
+					path,
+					tags,
+					addon_type,
+					preview,
+				} => update
+					.content_path(path)
+					.title(title)
+					.preview_path(preview)
+					.tags(workshop_tags(tags, addon_type), false)
 					.description(description.as_deref().unwrap_or(DEFAULT_DESCRIPTION))
-					.submit(None, move |result| {
-						let _ = tx.send(result);
-					})
-			}
+					.submit(None, done),
 
-			Update {
-				path,
-				tags,
-				addon_type,
-				preview,
-				changes,
-			} => {
-				let mut tags = tags;
-				tags.reserve(tags.len() + 2);
-				tags.push("Addon".to_string());
-				tags.push(addon_type);
-
-				let update = self.client().ugc().start_item_update(GMOD_APP_ID, id);
-				match preview {
-					Some(preview) => update.preview_path(&preview),
+				Update {
+					path,
+					tags,
+					addon_type,
+					preview,
+					changes,
+				} => match preview {
+					Some(preview) => update.preview_path(preview),
 					None => update,
 				}
-				.content_path(&path)
-				.tags(tags, false)
-				.submit(changes.as_deref(), move |result| {
-					let _ = tx.send(result);
-				})
+				.content_path(path)
+				.tags(workshop_tags(tags, addon_type), false)
+				.submit(changes.as_deref(), done),
 			}
-		};
-
-		self.wait_for_update(update_handle, rx, transaction)
+		})
 	}
 
-	/// Follows an upload until Steam is done with it. Returns whether the user has to accept the Workshop legal agreement.
+	/// Uploads what `start` submits, which it may have to do twice.
+	/// Returns whether the user has to accept the Workshop legal agreement.
+	fn upload(
+		&self,
+		transaction: &Transaction,
+		start: impl Fn(Sender<UploadResult>) -> UpdateWatchHandle<ClientManager>,
+	) -> Result<bool, PublishError> {
+		upload_with_others(
+			&UPLOADS,
+			|| {
+				let (tx, rx) = mpsc::channel();
+				self.wait_for_update(start(tx), rx, transaction)
+			},
+			|| {
+				transaction.progress_reset();
+				transaction.status("queued");
+			},
+		)
+	}
+
+	/// Follows an upload until Steam is done with it
 	fn wait_for_update(
 		&self,
 		update_handle: UpdateWatchHandle<ClientManager>,
-		result: Receiver<Result<(PublishedFileId, bool), SteamError>>,
+		result: Receiver<UploadResult>,
 		transaction: &Transaction,
 	) -> Result<bool, PublishError> {
 		let mut last_status = UpdateStatus::Invalid;
-		let mut last_seen = Instant::now();
+		let started = Instant::now();
+		let lost = || LAST_UPLOAD_SEEN.lock().map_or(started, |seen| seen.max(started)).elapsed() >= LOST_UPLOAD_TIMEOUT;
 		let result = loop {
 			let (status, progress, total) = update_handle.progress();
 			if status != UpdateStatus::Invalid {
-				last_seen = Instant::now();
+				*LAST_UPLOAD_SEEN.lock() = Some(Instant::now());
 			}
 			match status {
 				UpdateStatus::Invalid => {}
@@ -381,7 +420,7 @@ impl Steam {
 
 			match result.recv_timeout(Duration::from_millis(50)) {
 				Ok(result) => break result,
-				Err(RecvTimeoutError::Timeout) if last_seen.elapsed() < LOST_UPLOAD_TIMEOUT => {}
+				Err(RecvTimeoutError::Timeout) if !lost() => {}
 				Err(_) => break Err(SteamError::Timeout),
 			}
 		};
@@ -418,17 +457,15 @@ impl Steam {
 	}
 
 	pub fn update_icon(&self, addon_id: PublishedFileId, icon: &Path, transaction: &Transaction) -> Result<bool, PublishError> {
-		let (tx, rx) = mpsc::channel();
-		let update_handle = self
-			.client()
-			.ugc()
-			.start_item_update(GMOD_APP_ID, addon_id)
-			.preview_path(icon)
-			.submit(None, move |result| {
-				let _ = tx.send(result);
-			});
-
-		self.wait_for_update(update_handle, rx, transaction)
+		self.upload(transaction, |tx| {
+			self.client()
+				.ugc()
+				.start_item_update(GMOD_APP_ID, addon_id)
+				.preview_path(icon)
+				.submit(None, move |result| {
+					let _ = tx.send(result);
+				})
+		})
 	}
 }
 
@@ -665,36 +702,79 @@ impl Publication {
 	}
 }
 
-lazy_static! {
-	/// Publications run one after the other. Each one holds a reference until it is over.
-	static ref QUEUE: Arc<Mutex<()>> = Arc::new(Mutex::new(()));
+/// How many addons are published at the same time. Steam takes several seconds for each one, however small it is.
+/// The GMA of each one also takes up space on the disk until it is uploaded.
+const PUBLICATIONS_AT_ONCE: usize = 3;
+
+#[derive(Default)]
+struct Queue {
+	running: Mutex<usize>,
+	freed: Condvar,
 }
 
-/// Runs a publication after those already in the queue.
+/// The right to publish, given back when it is dropped
+struct Turn(Arc<Queue>);
+impl Turn {
+	/// `waiting` is called if it isn't available immediately
+	fn wait(queue: Arc<Queue>, waiting: impl FnOnce()) -> Turn {
+		let mut running = queue.running.lock();
+		if *running >= PUBLICATIONS_AT_ONCE {
+			waiting();
+			while *running >= PUBLICATIONS_AT_ONCE {
+				queue.freed.wait(&mut running);
+			}
+		}
+		*running += 1;
+		drop(running);
+		Turn(queue)
+	}
+}
+impl Drop for Turn {
+	fn drop(&mut self) {
+		*self.0.running.lock() -= 1;
+		self.0.freed.notify_one();
+	}
+}
+
+lazy_static! {
+	/// Each publication holds a reference until it is over, even while it waits for its turn
+	static ref QUEUE: Arc<Queue> = Arc::default();
+}
+
+/// Runs a publication when its turn comes. It returns the page to open if no other publication is left after it.
 /// It waits on its own thread, because blocking the threads of rayon would freeze the rest of the app.
 fn enqueue<F>(publication: F) -> u32
 where
-	F: FnOnce(&Transaction) -> Result<(), PublishError> + Send + 'static,
+	F: FnOnce(&Transaction) -> Result<Option<String>, PublishError> + Send + 'static,
 {
 	let transaction = transaction!();
 	let id = transaction.id;
 	let queue = QUEUE.clone();
 
 	std::thread::spawn(move || {
-		let _turn = queue.try_lock().unwrap_or_else(|| {
-			transaction.status("queued");
-			queue.lock()
-		});
+		let turn = Turn::wait(queue, || transaction.status("queued"));
 
 		// Cancelled while it was waiting
 		if transaction.aborted() {
 			return;
 		}
 
-		match publication(&transaction) {
-			Ok(()) => transaction.finished(turbonone!()),
-			// Does nothing if it was cancelled, or if packing has already reported the error
-			Err(error) => transaction.error(error.to_string(), turbonone!()),
+		let page = match publication(&transaction) {
+			Ok(page) => {
+				transaction.finished(turbonone!());
+				page
+			}
+			Err(error) => {
+				// Does nothing if it was cancelled, or if packing has already reported the error
+				transaction.error(error.to_string(), turbonone!());
+				None
+			}
+		};
+
+		// The only reference left is the one of the queue itself
+		drop(turn);
+		if let Some(page) = page.filter(|_| Arc::strong_count(&QUEUE) == 1) {
+			crate::path::open(page);
 		}
 	});
 
@@ -722,7 +802,7 @@ pub fn publish_icon(icon_path: PathBuf, upscale: bool, addon_id: PublishedFileId
 		if steam!().update_icon(addon_id, &icon, transaction)? {
 			crate::path::open(LEGAL_AGREEMENT_URL);
 		}
-		Ok(())
+		Ok(None)
 	})
 }
 
@@ -758,12 +838,6 @@ pub fn publish(
 			crate::path::open(LEGAL_AGREEMENT_URL);
 		}
 
-		// Updating many addons in a row shouldn't open as many pages: only the last one does.
-		// The two references are the queue itself and this publication.
-		if update_id.is_none() || Arc::strong_count(&QUEUE) == 2 {
-			crate::path::open(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", id.0));
-		}
-
 		{
 			let mut settings = app_data!().settings.write();
 			settings.my_workshop_local_paths.insert(id, content_path_src);
@@ -775,7 +849,13 @@ pub fn publish(
 		ignore! { app_data!().settings.read().save() };
 		app_data!().send();
 
-		Ok(())
+		// Updating many addons in a row shouldn't open as many pages: only the last one does
+		let page = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", id.0);
+		if update_id.is_none() {
+			crate::path::open(page);
+			return Ok(None);
+		}
+		Ok(Some(page))
 	})
 }
 
@@ -873,6 +953,65 @@ mod tests {
 		assert_eq!(savings("sound.wav", b"VTF\0", 12, SIZE), None);
 		assert_eq!(dxt_savings(&root.join("missing.vtf"), SIZE as u64), None);
 		std::fs::remove_dir_all(root).unwrap();
+	}
+
+	#[test]
+	fn publications_wait_when_too_many_are_running() {
+		let queue: Arc<Queue> = Arc::default();
+		let mut turns: Vec<Turn> = (0..PUBLICATIONS_AT_ONCE)
+			.map(|_| Turn::wait(queue.clone(), || panic!("there is room")))
+			.collect();
+
+		let (tx, rx) = mpsc::channel();
+		let waiting = std::thread::spawn({
+			let queue = queue.clone();
+			move || {
+				let _turn = Turn::wait(queue, || tx.send("waiting").unwrap());
+				tx.send("running").unwrap();
+			}
+		});
+		assert_eq!(rx.recv(), Ok("waiting"));
+		assert_eq!(rx.recv_timeout(Duration::from_millis(50)), Err(RecvTimeoutError::Timeout));
+
+		turns.pop();
+		assert_eq!(rx.recv(), Ok("running"));
+		waiting.join().unwrap();
+		drop(turns);
+		assert_eq!(*queue.running.lock(), 0);
+	}
+
+	#[test]
+	fn refused_uploads_are_done_again_alone() {
+		use std::cell::Cell;
+
+		let refuse_first = |uploads: &RwLock<()>, error: SteamError, others_finish: &dyn Fn()| {
+			let attempts = Cell::new(0);
+			let result = upload_with_others(
+				uploads,
+				|| {
+					attempts.set(attempts.get() + 1);
+					match attempts.get() {
+						1 => Err(PublishError::SteamError(error)),
+						_ => Ok(uploads.try_read().is_none()),
+					}
+				},
+				others_finish,
+			);
+			(result.ok(), attempts.get())
+		};
+
+		let uploads = RwLock::new(());
+		let other = Cell::new(Some(uploads.read()));
+		assert_eq!(
+			refuse_first(&uploads, SteamError::AccessDenied, &|| panic!("others aren't the cause")),
+			(None, 1)
+		);
+		assert_eq!(refuse_first(&uploads, SteamError::LockingFailed, &|| drop(other.take())), (Some(true), 2));
+		// There is no other upload left
+		assert_eq!(
+			refuse_first(&uploads, SteamError::LockingFailed, &|| panic!("nothing to wait for")),
+			(None, 1)
+		);
 	}
 
 	#[test]
