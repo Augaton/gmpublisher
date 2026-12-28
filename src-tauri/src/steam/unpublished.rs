@@ -244,16 +244,22 @@ mod tests {
 
 		assert!(!check(), "just published");
 
-		// As if the files were downloaded again
-		let later = SystemTime::now() + std::time::Duration::from_secs(60);
-		File::options().write(true).open(addon.join("lua/b.lua")).unwrap().set_modified(later).unwrap();
+		// On Windows, a file written twice in a row can keep the same date, and the change would be missed
+		let mut date = SystemTime::now();
+		let mut write_b = |contents: &str| {
+			date += std::time::Duration::from_secs(60);
+			fs::write(addon.join("lua/b.lua"), contents).unwrap();
+			File::options().write(true).open(addon.join("lua/b.lua")).unwrap().set_modified(date).unwrap();
+		};
+
+		write_b("world"); // as if it was downloaded again
 		fs::write(addon.join("notes.txt"), "still not published").unwrap();
 		assert!(!check(), "same contents");
 
-		fs::write(addon.join("lua/b.lua"), "w0rld").unwrap();
+		write_b("w0rld");
 		assert!(check(), "modified");
 		assert!(check(), "modified, without reading it again");
-		fs::write(addon.join("lua/b.lua"), "world").unwrap();
+		write_b("world");
 		assert!(!check(), "restored");
 
 		fs::write(addon.join("lua/c.lua"), "").unwrap();
