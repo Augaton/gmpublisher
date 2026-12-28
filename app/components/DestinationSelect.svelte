@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { trimPath } from '../steam.js';
 	import { _ } from 'svelte-i18n';
 	import { tippy } from '../tippy.js';
@@ -139,22 +140,22 @@
 	{/if}
 
 	<div id="destinations">
-		<div class="destination" class:active={extractPath[0] === 'browse'} on:hover={extractDestHover} on:click={extractDestBrowse} data-dest="browse">
+		<div use:clickable class="destination" class:active={extractPath[0] === 'browse'} on:hover={extractDestHover} on:click={extractDestBrowse} data-dest="browse">
 			<Icon name="Folder"/>
 			<div>{$_('browse')}</div>
 		</div>
 
-		<div class="destination" class:disabled={!!!AppData.temp_dir} class:active={extractPath[0] === 'tmp'} use:tippy={$_('extract_open_tip')} on:mouseover={extractDestHover} on:click={updateExtractDest} on:mouseleave={extractDestHoverLeave} data-dest="tmp">
+		<div use:clickable class="destination" class:disabled={!!!AppData.temp_dir} class:active={extractPath[0] === 'tmp'} use:tippy={$_('extract_open_tip')} on:mouseover={extractDestHover} on:click={updateExtractDest} on:mouseleave={extractDestHoverLeave} data-dest="tmp">
 			<Icon name="FolderAdd"/>
 			<div>{$_('open')}</div>
 		</div>
 
-		<div class="destination" class:disabled={!!!AppData.gmod_dir} class:active={extractPath[0] === 'addons'} on:mouseover={extractDestHover} on:mouseleave={extractDestHoverLeave} on:click={updateExtractDest} data-dest="addons">
+		<div use:clickable class="destination" class:disabled={!!!AppData.gmod_dir} class:active={extractPath[0] === 'addons'} on:mouseover={extractDestHover} on:mouseleave={extractDestHoverLeave} on:click={updateExtractDest} data-dest="addons">
 			<GmodLogo/>
 			<div>{$_('addons_folder')}</div>
 		</div>
 
-		<div class="destination" class:disabled={!!!AppData.downloads_dir} class:active={extractPath[0] === 'downloads'} on:mouseover={extractDestHover} on:mouseleave={extractDestHoverLeave} on:click={updateExtractDest} data-dest="downloads">
+		<div use:clickable class="destination" class:disabled={!!!AppData.downloads_dir} class:active={extractPath[0] === 'downloads'} on:mouseover={extractDestHover} on:mouseleave={extractDestHoverLeave} on:click={updateExtractDest} data-dest="downloads">
 			<Icon name="Download"/>
 			<div>{$_('downloads_folder')}</div>
 		</div>
@@ -163,12 +164,12 @@
 	{#if AppSettings.destinations.length > 0}
 		<div id="history" class="hide-scroll">
 			{#each AppSettings.destinations as path}
-				<div on:click={extractableHistoryPath} class:active={extractPath[0] === 'browse' && extractPath[1] === path}>{path}</div>
+				<div use:clickable on:click={extractableHistoryPath} class:active={extractPath[0] === 'browse' && extractPath[1] === path}>{path}</div>
 			{/each}
 		</div>
 	{/if}
 
-	<div class="extract-btn" on:click={doCallback} class:disabled={!extractPath[0]}>{text}</div>
+	<div class="extract-btn" use:clickable on:click={doCallback} class:disabled={!extractPath[0]}>{text}</div>
 </Modal>
 
 <style>

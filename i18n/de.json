@@ -274,5 +274,10 @@
 
 	"publish_icon": "Neues Icon veröffentlichen (aktualisiert das Addon NICHT)",
 
-	"copy_path": "Pfad kopieren"
+	"copy_path": "Pfad kopieren",
+
+	"unpublished_changes": "Unveröffentlichte Änderungen",
+	"unexpected_files": "Fertig, aber {n} Dateien haben einen im Workshop nicht erlaubten Typ, z. B. {file}",
+	"parent_folder": "Übergeordneter Ordner",
+	"drop_files": "Lege einen Addon-Ordner ab, um ihn zu veröffentlichen, oder GMA-Dateien, um sie zu entpacken"
 }

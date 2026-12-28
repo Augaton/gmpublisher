@@ -85,12 +85,9 @@ fn extract(gma_path: PathBuf, out: Option<PathBuf>) -> bool {
 	};
 
 	let transaction = transaction!();
-	let result = GMAFile::open(gma_path).and_then(|mut gma| gma.extract(dest, &transaction, true, true));
+	let result = GMAFile::open(gma_path).and_then(|mut gma| gma.extract(dest, &transaction, true));
 	if let Err(ref error) = result {
-		// Some errors were already reported
-		if !transaction.aborted() {
-			transaction.error(error.to_string(), turbonone!());
-		}
+		transaction.error(error.to_string(), turbonone!());
 	}
 	result.is_ok()
 }
@@ -169,10 +166,7 @@ fn update(id: PublishedFileId, content_path: PathBuf, changes: Option<String>, i
 			true
 		}
 		Err(error) => {
-			// Packing reports its own errors
-			if !transaction.aborted() {
-				transaction.error(error.to_string(), turbonone!());
-			}
+			transaction.error(error.to_string(), turbonone!());
 			false
 		}
 	}
@@ -249,6 +243,13 @@ pub(super) fn stdin() -> bool {
 
 	// Remove the logging::panic() hook
 	let _ = std::panic::take_hook();
+
+	// An AppImage starts in its own directory. The paths are relative to the one that it was started from.
+	if std::env::var_os("APPIMAGE").is_some() {
+		if let Some(original_dir) = std::env::var_os("OWD") {
+			std::env::set_current_dir(original_dir).ok();
+		}
+	}
 
 	let mut matches = command().get_matches();
 

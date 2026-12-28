@@ -31,6 +31,10 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            patchelf \
+            xdg-utils \
             liblzma-dev # or an old and slow version is included without any warning
 
     - name: Install Rust
@@ -44,10 +48,10 @@ jobs:
         node-version: 22
 
     - name: Install NPM dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
-      run: npm run tauri build -- -v
+      run: npm run tauri build -- -v --bundles deb,rpm,appimage -- --locked
 
     - name: Prepare ZIP
       run: |
@@ -61,6 +65,7 @@ jobs:
           src-tauri/target/release/gmpublisher_linux64.zip
           src-tauri/target/release/bundle/deb/gmpublisher_*.deb
           src-tauri/target/release/bundle/rpm/gmpublisher-*.rpm
+          src-tauri/target/release/bundle/appimage/gmpublisher_*.AppImage
         fail_on_unmatched_files: true
 
   build_windows:
@@ -72,10 +77,10 @@ jobs:
     - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
 
     - name: Install NPM dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
-      run: npm run tauri build -- -v
+      run: npm run tauri build -- -v -- --locked
       env:
         RUSTFLAGS: -Ctarget-feature=+crt-static
 
@@ -105,10 +110,10 @@ jobs:
     - uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
 
     - name: Install NPM dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
-      run: npm run tauri build -- --target universal-apple-darwin -v
+      run: npm run tauri build -- --target universal-apple-darwin -v -- --locked
 
     - name: Copy Steamworks SDK to bundle
       run: cp src-tauri/lib/steam_api/redistributable_bin/osx/libsteam_api.dylib src-tauri/target/universal-apple-darwin/release/bundle/macos/gmpublisher.app/Contents/MacOS/libsteam_api.dylib

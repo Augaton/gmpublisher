@@ -200,13 +200,26 @@ fn is_safe_to_open(entry_path: &str) -> bool {
 	whitelist::check(&entry_path.to_lowercase())
 }
 
+/// The files of a type or in a folder that the Workshop doesn't allow, such as programs.
+/// Those that are common in addons and that gmpublisher ignores when it packs them, such as a readme, are expected.
+fn unexpected_files<'a>(entry_paths: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
+	let mut unexpected: Vec<&str> = entry_paths
+		.filter(|path| {
+			let path = path.to_lowercase();
+			!whitelist::check(&path) && whitelist::filter_default_ignored(&path)
+		})
+		.map(String::as_str)
+		.collect();
+	unexpected.sort_unstable();
+	unexpected
+}
+
 pub trait ExtractGMAImmut {
 	fn extract(
 		&self,
 		dest: ExtractDestination,
 		transaction: &Transaction,
 		open_after_extract: bool,
-		ignore_whitelist: bool,
 	) -> Result<PathBuf, GMAError>;
 	fn extract_entry(&self, entry_path: String, transaction: &Transaction, open_after_extract: bool) -> Result<PathBuf, GMAError>;
 	fn extract_entry_with_handle(
@@ -223,7 +236,6 @@ pub trait ExtractGMAMut {
 		dest: ExtractDestination,
 		transaction: &Transaction,
 		open_after_extract: bool,
-		ignore_whitelist: bool,
 	) -> Result<PathBuf, GMAError>;
 	fn extract_entry(&mut self, entry_path: String, transaction: &Transaction, open_after_extract: bool) -> Result<PathBuf, GMAError>;
 }
@@ -233,7 +245,6 @@ impl ExtractGMAImmut for GMAFile {
 		dest: ExtractDestination,
 		transaction: &Transaction,
 		open_after_extract: bool,
-		ignore_whitelist: bool,
 	) -> Result<PathBuf, GMAError> {
 		let result = THREAD_POOL.install(move || {
 			let dest_path = dest.prepare(&self.extracted_name);
@@ -250,25 +261,21 @@ impl ExtractGMAImmut for GMAFile {
 			entries.par_iter().try_for_each(|(entry_path, entry)| -> Result<(), GMAError> {
 				let mut handle = self.read()?;
 
-				if ignore_whitelist || whitelist::check(entry_path) {
-					if transaction.aborted() {
-						return Err(GMAError::Cancelled);
-					}
-
-					let final_path = dest_path.join(entry_path);
-					if !final_path.starts_with(&dest_path) {
-						transaction.error("Illegal path", entry_path.clone());
-					} else if let Err(err) = GMAFile::stream_entry_bytes(&mut handle, entries_start, &final_path, entry) {
-						// Extract as many entries as possible, the error is returned once they are all done
-						eprintln!("Failed to extract {}: {}", entry_path, err);
-						failed.store(true, Ordering::Release);
-					}
-
-					let i = i.fetch_add(1, Ordering::AcqRel) + 1;
-					transaction.progress((i as f64) / entries_len_f);
-				} else {
-					transaction.error("ERR_WHITELIST", entry_path.clone()); // TODO
+				if transaction.aborted() {
+					return Err(GMAError::Cancelled);
 				}
+
+				let final_path = dest_path.join(entry_path);
+				if !final_path.starts_with(&dest_path) {
+					transaction.error("Illegal path", entry_path.clone());
+				} else if let Err(err) = GMAFile::stream_entry_bytes(&mut handle, entries_start, &final_path, entry) {
+					// Extract as many entries as possible, the error is returned once they are all done
+					eprintln!("Failed to extract {}: {}", entry_path, err);
+					failed.store(true, Ordering::Release);
+				}
+
+				let i = i.fetch_add(1, Ordering::AcqRel) + 1;
+				transaction.progress((i as f64) / entries_len_f);
 
 				Ok(())
 			})?;
@@ -277,29 +284,33 @@ impl ExtractGMAImmut for GMAFile {
 				return Err(GMAError::IOError);
 			}
 
+			let metadata = self.metadata.as_ref().unwrap();
+			if let GMAMetadata::Standard { .. } = metadata {
+				if let Ok(json) = serde_json::ser::to_string_pretty(metadata) {
+					fs::create_dir_all(&dest_path)?;
+					fs::write(dest_path.join("addon.json"), json.as_bytes())?;
+				}
+			}
+
 			if !transaction.aborted() {
+				let unexpected = unexpected_files(entries.keys());
+				if !unexpected.is_empty() {
+					eprintln!("{} has files that aren't allowed on the Workshop: {}", self.extracted_name, unexpected.join(", "));
+					transaction.data(serde_json::json!({ "unexpectedFiles": unexpected }));
+				}
+
 				transaction.finished(dest_path.to_owned());
 
 				if open_after_extract {
 					crate::path::open(&dest_path);
-				}
-
-				let metadata = self.metadata.as_ref().unwrap();
-				if let GMAMetadata::Standard { .. } = metadata {
-					if let Ok(json) = serde_json::ser::to_string_pretty(metadata) {
-						ignore! { fs::create_dir_all(&dest_path) };
-						ignore! { fs::write(dest_path.join("addon.json"), json.as_bytes()) };
-					}
 				}
 			}
 
 			Ok(dest_path)
 		});
 
-		if !transaction.aborted() {
-			if let Err(ref error) = result {
-				transaction.error(error.to_string(), turbonone!());
-			}
+		if let Err(ref error) = result {
+			transaction.error(error.to_string(), turbonone!());
 		}
 
 		result
@@ -339,9 +350,7 @@ impl ExtractGMAImmut for GMAFile {
 			GMAFile::stream_entry_bytes_with_transaction(&mut handle, self.pointers.entries, &path, entry, transaction).map(|_| path.to_owned());
 
 		if let Err(ref error) = result {
-			if !transaction.aborted() {
-				transaction.error(error.to_string(), turbonone!());
-			}
+			transaction.error(error.to_string(), turbonone!());
 		} else if !transaction.aborted() {
 			transaction.finished(path.to_owned());
 			if open_after_extract {
@@ -366,11 +375,13 @@ impl ExtractGMAMut for GMAFile {
 		dest: ExtractDestination,
 		transaction: &Transaction,
 		open_after_extract: bool,
-		ignore_whitelist: bool,
 	) -> Result<PathBuf, GMAError> {
 		THREAD_POOL.install(move || {
-			self.entries()?;
-			(*self).extract(dest, transaction, open_after_extract, ignore_whitelist)
+			if let Err(error) = self.entries() {
+				transaction.error(error.to_string(), turbonone!());
+				return Err(error);
+			}
+			(*self).extract(dest, transaction, open_after_extract)
 		})
 	}
 	fn extract_entry(&mut self, entry_path: String, transaction: &Transaction, open_after_extract: bool) -> Result<PathBuf, GMAError> {
@@ -390,7 +401,7 @@ pub fn extract_gma(gma_path: PathBuf, dest: ExtractDestination) -> Option<u32> {
 	let id = transaction.id;
 
 	rayon::spawn(move || {
-		ignore! { gma.extract(dest, &transaction, true, true) };
+		gma.extract(dest, &transaction, true).ok();
 	});
 
 	Some(id)
@@ -462,6 +473,12 @@ mod tests {
 	}
 
 	#[test]
+	fn unexpected_files_are_reported() {
+		let paths = ["lua/a.lua", "lua/bin/gmcl_a_win64.dll", "LUA/B.LUA", "README.md", "addon.json", "lua/a.lua.exe"].map(String::from);
+		assert_eq!(unexpected_files(paths.iter()), ["lua/a.lua.exe", "lua/bin/gmcl_a_win64.dll"]);
+	}
+
+	#[test]
 	fn truncated_entry_is_an_error_but_others_are_extracted() {
 		let root = std::env::temp_dir().join(format!("gmpublisher_test_extract_{}", std::process::id()));
 		let extract = |name: &str, bytes: &[u8]| {
@@ -469,7 +486,7 @@ mod tests {
 			let path = root.join(name).with_extension("gma");
 			fs::write(&path, bytes).unwrap();
 			let dest = ExtractDestination::Directory(root.join(name));
-			ExtractGMAMut::extract(&mut GMAFile::open(path).unwrap(), dest, &transaction!(), false, true)
+			ExtractGMAMut::extract(&mut GMAFile::open(path).unwrap(), dest, &transaction!(), false)
 		};
 
 		let bytes = gma_bytes();

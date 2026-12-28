@@ -1,449 +1,271 @@
 use std::{
-	cell::UnsafeCell,
+	cmp::Reverse,
+	collections::HashMap,
 	path::PathBuf,
-	sync::{
-		atomic::{AtomicBool, AtomicU32, AtomicU8},
-		Arc,
-	},
 };
 
 use parking_lot::RwLock;
 use rayon::prelude::*;
-use serde::{ser::SerializeTuple, Serialize};
+use serde::Serialize;
 use steamworks::PublishedFileId;
 
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
 
-use crate::{GMAFile, Transaction, WorkshopItem};
+use crate::{webview::Addon, GMAFile, WorkshopItem};
 
-const MAX_QUICK_RESULTS: u8 = 10;
+const MAX_RESULTS: usize = 10;
 
-#[derive(Clone, Serialize, Debug)]
+#[derive(Clone, Serialize, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 #[serde(tag = "source", content = "association")]
 pub enum SearchItemSource {
 	InstalledAddons(PathBuf, Option<PublishedFileId>),
 	MyWorkshop(PublishedFileId),
-	WorkshopItem(PublishedFileId),
 }
 
 #[derive(Debug)]
 pub struct SearchItem {
-	pub label: UnsafeCell<String>,
-	pub terms: UnsafeCell<Vec<String>>,
-	pub timestamp: u64,
-	pub len: usize,
-	pub source: SearchItemSource,
-}
-impl SearchItem {
-	pub fn label(&self) -> &str {
-		unsafe { &*self.label.get() }
-	}
-
-	pub fn terms(&self) -> &[String] {
-		unsafe { &*self.terms.get() }
-	}
-}
-unsafe impl Send for SearchItem {}
-unsafe impl Sync for SearchItem {}
-impl PartialOrd for SearchItem {
-	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-		let cmp1 = self.timestamp.partial_cmp(&other.timestamp).map(|ord| ord.reverse());
-		let cmp2 = self.len.partial_cmp(&other.len).map(|ord| ord.reverse());
-		cmp1.partial_cmp(&cmp2)
-	}
-}
-impl Ord for SearchItem {
-	fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-		let cmp1 = self.timestamp.cmp(&other.timestamp).reverse();
-		let cmp2 = self.len.cmp(&other.len).reverse();
-		cmp1.cmp(&cmp2)
-	}
-}
-impl PartialEq for SearchItem {
-	fn eq(&self, other: &Self) -> bool {
-		match &self.source {
-			SearchItemSource::InstalledAddons(a, _) => match &other.source {
-				SearchItemSource::InstalledAddons(b, _) => a == b,
-				_ => false,
-			},
-			SearchItemSource::MyWorkshop(a) => match &other.source {
-				SearchItemSource::MyWorkshop(b) => a == b,
-				_ => false,
-			},
-			_ => unreachable!(),
-		}
-	}
-}
-impl Eq for SearchItem {}
-impl SearchItem {
-	pub fn new<D: Into<u64>>(source: SearchItemSource, label: String, mut terms: Vec<String>, timestamp: D) -> SearchItem {
-		terms.shrink_to_fit();
-		terms.sort_by_key(|a| a.len());
-
-		SearchItem {
-			len: terms.iter().map(|x| x.len()).reduce(|a, b| a.max(b)).unwrap_or(0).max(label.len()),
-			label: UnsafeCell::new(label),
-			terms: UnsafeCell::new(terms),
-			timestamp: timestamp.into(),
-			source,
-		}
-	}
-}
-impl Serialize for SearchItem {
-	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-	where
-		S: serde::Serializer,
-	{
-		let mut tup = serializer.serialize_tuple(2)?;
-		tup.serialize_element(self.label())?;
-		tup.serialize_element(&self.source)?;
-		tup.end()
-	}
+	label: String,
+	terms: Vec<String>,
+	timestamp: u64,
 }
 
 pub trait Searchable {
-	fn search_item(&self) -> Option<SearchItem>;
+	fn search_item(&self) -> (SearchItemSource, SearchItem);
 }
 impl Searchable for WorkshopItem {
-	fn search_item(&self) -> Option<SearchItem> {
+	fn search_item(&self) -> (SearchItemSource, SearchItem) {
 		let mut terms = self.tags.clone();
-
 		terms.push(self.id.0.to_string());
-
 		if let Some(steamid) = &self.steamid {
 			terms.push(steamid.raw().to_string());
 			terms.push(steamid.steamid32());
 		}
 
-		Some(SearchItem::new(
-			SearchItemSource::MyWorkshop(self.id),
-			self.title.to_owned(),
+		let item = SearchItem {
+			label: self.title.to_owned(),
 			terms,
-			self.time_updated,
-		))
+			timestamp: self.time_updated as u64,
+		};
+		(SearchItemSource::MyWorkshop(self.id), item)
 	}
 }
 impl Searchable for GMAFile {
-	fn search_item(&self) -> Option<SearchItem> {
+	fn search_item(&self) -> (SearchItemSource, SearchItem) {
 		let (label, mut terms) = match &self.metadata {
 			Some(metadata) => {
 				let mut terms = metadata.tags().cloned().unwrap_or_default();
-				if let Some(addon_type) = metadata.addon_type() {
-					terms.push(addon_type.to_string());
-				}
+				terms.extend(metadata.addon_type().map(str::to_owned));
 				(metadata.title().to_owned(), terms)
 			}
-			None => {
-				if !self.extracted_name.is_empty() {
-					(self.extracted_name.to_owned(), vec![])
-				} else {
-					return None;
-				}
-			}
+			None => (self.extracted_name.to_owned(), Vec::new()),
 		};
+		terms.extend(self.id.map(|id| id.0.to_string()));
 
-		if let Some(id) = self.id {
-			terms.push(id.0.to_string());
-		}
-
-		Some(SearchItem::new(
-			SearchItemSource::InstalledAddons(
-				dunce::canonicalize(&self.path).unwrap_or_else(|_| self.path.to_owned()),
-				self.id.to_owned(),
-			),
+		let path = dunce::canonicalize(&self.path).unwrap_or_else(|_| self.path.to_owned());
+		let item = SearchItem {
 			label,
 			terms,
-			self.modified.unwrap_or(0),
-		))
-	}
-}
-impl Searchable for std::sync::Arc<crate::webview::Addon> {
-	fn search_item(&self) -> Option<SearchItem> {
-		match &**self {
-			crate::webview::Addon::Installed(installed) => installed.search_item(),
-			crate::webview::Addon::Workshop(workshop) => workshop.search_item(),
-		}
+			timestamp: self.modified.unwrap_or(0),
+		};
+		(SearchItemSource::InstalledAddons(path, self.id), item)
 	}
 }
 
-#[derive(Clone, Copy)]
-struct ResultsPtr(*mut Vec<Option<(i64, Arc<SearchItem>)>>);
-unsafe impl Send for ResultsPtr {}
-unsafe impl Sync for ResultsPtr {}
+/// The label and the source of an addon
+type SearchResult = (String, SearchItemSource);
+
+#[derive(Default)]
+struct Index {
+	/// By source, so that an addon that is added again replaces itself
+	items: HashMap<SearchItemSource, SearchItem>,
+	/// The titles on the Workshop, which can be different from those in the files of the installed addons
+	titles: HashMap<PublishedFileId, String>,
+}
 
 pub struct Search {
-	channel: Transaction,
-	dirty: AtomicBool,
-	items: RwLock<Vec<Arc<SearchItem>>>,
+	index: RwLock<Index>,
 	matcher: SkimMatcherV2,
-
-	pub installed_addons: RwLock<Vec<Arc<SearchItem>>>,
 }
 impl Search {
 	pub fn init() -> Search {
 		Self {
-			channel: transaction!(),
-			items: RwLock::new(Vec::new()),
+			index: RwLock::default(),
 			matcher: SkimMatcherV2::default().ignore_case().use_cache(true),
-			dirty: AtomicBool::new(false),
-
-			installed_addons: RwLock::new(Vec::new()),
-		}
-	}
-
-	pub fn dirty(&self) {
-		if !self.dirty.load(std::sync::atomic::Ordering::Acquire) {
-			return;
-		}
-
-		{
-			let mut items = self.items.write();
-			items.par_sort();
-			items.dedup();
-		}
-
-		{
-			let mut installed_addons = self.installed_addons.write();
-			installed_addons.par_sort_by(|a, b| match &a.source {
-				SearchItemSource::InstalledAddons(_, a_id) => match &b.source {
-					SearchItemSource::InstalledAddons(_, b_id) => a_id.cmp(b_id),
-					_ => unreachable!(),
-				},
-				_ => unreachable!(),
-			});
-			installed_addons.dedup_by(|a, b| match &a.source {
-				SearchItemSource::InstalledAddons(_, a_id) => match &b.source {
-					SearchItemSource::InstalledAddons(_, b_id) => a_id.eq(b_id),
-					_ => unreachable!(),
-				},
-				_ => unreachable!(),
-			});
 		}
 	}
 
 	pub fn add<V: Searchable>(&self, item: &V) {
-		if let Some(search_item) = item.search_item() {
-			let search_item = Arc::new(search_item);
-
-			if self.dirty.load(std::sync::atomic::Ordering::Acquire) {
-				if let SearchItemSource::InstalledAddons(_, id) = &search_item.source {
-					if id.is_some() {
-						self.installed_addons.write().push(search_item.clone());
-					}
-				}
-
-				self.items.write().push(search_item);
-			} else {
-				if let SearchItemSource::InstalledAddons(_, Some(id)) = &search_item.source {
-					let mut installed_addons = self.installed_addons.write();
-					match installed_addons.binary_search_by(|cmp| match &cmp.source {
-						SearchItemSource::InstalledAddons(_, cmp_id) => cmp_id.as_ref().unwrap().cmp(id),
-						_ => unreachable!(),
-					}) {
-						Ok(pos) => {
-							installed_addons[pos] = search_item.clone();
-						}
-						Err(pos) => {
-							installed_addons.insert(pos, search_item.clone());
-						}
-					}
-				}
-
-				let mut items = self.items.write();
-				match items.binary_search(&search_item) {
-					Ok(pos) => {
-						items[pos] = search_item;
-					}
-					Err(pos) => {
-						items.insert(pos, search_item);
-					}
-				}
-			}
-		}
+		let (source, item) = item.search_item();
+		self.index.write().items.insert(source, item);
 	}
 
-	pub fn reserve(&self, amount: usize) {
-		self.items.write().reserve(amount);
+	/// Replaces all the installed addons, as some of them may have been removed since the last time
+	pub fn set_installed<'a>(&self, addons: impl Iterator<Item = &'a Addon>) {
+		let addons: Vec<_> = addons.map(|addon| addon.installed().search_item()).collect();
+
+		let items = &mut self.index.write().items;
+		items.retain(|source, _| !matches!(source, SearchItemSource::InstalledAddons(..)));
+		items.extend(addons);
 	}
 
-	pub fn add_bulk<V: Searchable>(&self, items: &[V]) {
-		self.dirty.store(true, std::sync::atomic::Ordering::Release);
-
-		let mut installed_addons = once_cell::unsync::OnceCell::new();
-
-		let mut store = self.items.write();
-		store.reserve(items.len());
-		store.extend(items.iter().filter_map(|v| {
-			v.search_item().map(|search_item| {
-				let search_item = Arc::new(search_item);
-				if let SearchItemSource::InstalledAddons(_, id) = &search_item.source {
-					if id.is_some() {
-						installed_addons.get_or_init(|| self.installed_addons.write());
-						installed_addons.get_mut().unwrap().push(search_item.clone());
-					}
-				}
-				search_item
-			})
-		}));
+	pub fn set_workshop_titles(&self, titles: impl Iterator<Item = (PublishedFileId, String)>) {
+		self.index.write().titles.extend(titles);
 	}
 
-	pub fn quick(&self, query: String) -> (Vec<Arc<SearchItem>>, bool) {
-		game_addons!().discover_addons();
-		//steam!().discover_my_workshop_addons();
-		self.dirty();
+	/// Returns the best matches
+	pub fn find(&self, query: &str) -> Vec<SearchResult> {
+		let index = self.index.read();
+		let query_lowercase = query.to_lowercase();
 
-		let i = AtomicU8::new(0);
-		let has_more = AtomicBool::new(false);
-		let mut results: Vec<Option<(i64, Arc<SearchItem>)>> = vec![None; MAX_QUICK_RESULTS as usize];
-
-		self.items
-			.read()
+		let mut matches: Vec<_> = index
+			.items
 			.par_iter()
-			.try_for_each_with(ResultsPtr(&mut results as *mut _), |results, search_item| {
-				if i.load(std::sync::atomic::Ordering::Acquire) >= MAX_QUICK_RESULTS {
-					has_more.store(true, std::sync::atomic::Ordering::Release);
-					return Err(());
-				}
-
-				if search_item.len < query.len() {
-					return Ok(());
-				}
-
-				let mut winner = None;
-
-				if search_item.label().len() >= query.len() {
-					if let Some(score) = self.matcher.fuzzy_match(search_item.label(), &query) {
-						winner = Some(score);
-					}
-				}
-
-				for term in search_item.terms().iter() {
-					if term.len() < query.len() {
-						continue;
-					}
-					if let Some(score) = self.matcher.fuzzy_match(term, &query) {
-						if winner.is_none() || winner.unwrap() < score {
-							winner = Some(score);
-						}
-					}
-				}
-
-				if let Some(score) = winner {
-					let i = i.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-					if i >= MAX_QUICK_RESULTS {
-						has_more.store(true, std::sync::atomic::Ordering::Release);
-						return Err(());
-					} else {
-						(unsafe { &mut *results.0 })[i as usize] = Some((score, search_item.clone()));
-					}
-				}
-
-				Ok(())
+			.filter_map(|(source, item)| {
+				let title = match source {
+					SearchItemSource::InstalledAddons(_, Some(id)) => index.titles.get(id),
+					_ => None,
+				};
+				let score = title
+					.into_iter()
+					.chain([&item.label])
+					.chain(&item.terms)
+					.filter_map(|text| {
+						let score = self.matcher.fuzzy_match(text, query)?;
+						// The matcher prefers the first letters of several words: "My Awesome Pack" to "Bitmap" for "map"
+						Some((text.to_lowercase().contains(&query_lowercase), score))
+					})
+					.max()?;
+				Some((Reverse(score), Reverse(item.timestamp), title.unwrap_or(&item.label), source))
 			})
-			.ok();
+			.collect();
 
-		let i = i.into_inner();
+		matches.par_sort_unstable();
+		matches.truncate(MAX_RESULTS);
 
-		if i == 0 {
-			(vec![], false)
-		} else if i == 1 {
-			(vec![results[0].take().unwrap().1], false)
-		} else {
-			let has_more = has_more.load(std::sync::atomic::Ordering::Acquire);
-
-			results.sort_by(|a, b| {
-				if let Some(a) = a {
-					if let Some(b) = b {
-						return a.0.cmp(&b.0).reverse();
-					} else {
-						return std::cmp::Ordering::Less;
-					}
-				} else if b.is_some() {
-					return std::cmp::Ordering::Greater;
-				}
-				std::cmp::Ordering::Equal
-			});
-
-			(results.into_iter().filter_map(|x| x.map(|x| x.1)).collect(), has_more)
-		}
-	}
-
-	pub fn full(&'static self, query: String) -> u32 {
-		game_addons!().discover_addons();
-		//steam!().discover_my_workshop_addons();
-		self.dirty();
-
-		let transaction = transaction!();
-		let id = transaction.id;
-
-		rayon::spawn(move || {
-			let items = self.items.read();
-			let items_n_f = items.len() as f64;
-			let i = Arc::new(AtomicU32::new(0));
-
-			items
-				.par_iter()
-				.try_for_each_with(i, |i, search_item| {
-					if transaction.aborted() {
-						return Err(());
-					} else {
-						transaction.progress(i.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as f64 / items_n_f);
-					}
-
-					if search_item.len < query.len() {
-						return Ok(());
-					}
-
-					let mut winner = None;
-
-					if search_item.label().len() >= query.len() {
-						if let Some(score) = self.matcher.fuzzy_match(search_item.label(), &query) {
-							winner = Some(score);
-						}
-					}
-
-					for term in search_item.terms().iter() {
-						if term.len() < query.len() {
-							continue;
-						}
-						if let Some(score) = self.matcher.fuzzy_match(term, &query) {
-							if winner.is_none() || winner.unwrap() < score {
-								winner = Some(score);
-							}
-						}
-					}
-
-					if let Some(score) = winner {
-						transaction.data((score, search_item.clone()));
-					}
-
-					Ok(())
-				})
-				.unwrap();
-
-			transaction.finished(turbonone!());
-		});
-
-		id
+		matches
+			.into_iter()
+			.map(|(.., label, source)| (label.to_owned(), source.to_owned()))
+			.collect()
 	}
 
 	pub fn clear(&self) {
-		*self.items.write() = Vec::new();
+		*self.index.write() = Index::default();
 	}
 }
 
 #[tauri::command]
-pub fn search(salt: u32, query: String) {
-	search!().channel.data((salt, search!().quick(query)));
+pub fn search(query: String) -> Vec<SearchResult> {
+	game_addons!().discover_addons();
+	search!().find(&query)
 }
 
-#[tauri::command]
-pub fn full_search(query: String) -> u32 {
-	search!().full(query)
-}
+#[cfg(test)]
+mod tests {
+	use super::*;
 
-#[tauri::command]
-pub fn search_channel() -> u32 {
-	search!().channel.id
+	fn workshop_item(id: u64, title: &str, time_updated: u32) -> WorkshopItem {
+		WorkshopItem {
+			title: title.to_string(),
+			time_updated,
+			..WorkshopItem::from(PublishedFileId(id))
+		}
+	}
+
+	fn installed(path: &str, title: &str, id: Option<u64>) -> Addon {
+		Addon::Installed(GMAFile {
+			path: PathBuf::from(path),
+			size: 0,
+			id: id.map(PublishedFileId),
+			metadata: Some(crate::GMAMetadata::Legacy {
+				title: title.to_string(),
+				description: String::new(),
+			}),
+			entries: None,
+			pointers: Default::default(),
+			version: 3,
+			extracted_name: String::new(),
+			modified: None,
+			membuffer: None,
+		})
+	}
+
+	fn labels(search: &Search, query: &str) -> Vec<String> {
+		search.find(query).into_iter().map(|(label, _)| label).collect()
+	}
+
+	#[test]
+	fn the_best_matches_come_first() {
+		let search = Search::init();
+		for i in 0..500 {
+			search.add(&workshop_item(i, &format!("w{i} i r e m o d"), 2000 + i as u32));
+		}
+		search.add(&workshop_item(1000, "Wiremod", 1000));
+
+		let results = search.find("wiremod");
+		assert_eq!(results.len(), MAX_RESULTS);
+		assert_eq!(results[0].0, "Wiremod");
+
+	}
+
+	#[test]
+	fn with_the_same_score_the_last_updated_comes_first() {
+		let search = Search::init();
+		for (id, time_updated) in [(1, 1000), (2, 3000), (3, 2000)] {
+			search.add(&workshop_item(id, "Map", time_updated));
+		}
+		let ids = search.find("map").into_iter().map(|(_, source)| source);
+		assert!(ids.eq([2, 3, 1].map(|id| SearchItemSource::MyWorkshop(PublishedFileId(id)))));
+	}
+
+	#[test]
+	fn an_updated_addon_is_found_once() {
+		let search = Search::init();
+		search.add(&workshop_item(1, "My addon", 1000));
+		search.add(&workshop_item(2, "Something else", 1500));
+		search.add(&workshop_item(1, "My new addon", 2000));
+
+		assert_eq!(labels(&search, "addon"), ["My new addon"]);
+	}
+
+	#[test]
+	fn installed_addons_are_replaced() {
+		let search = Search::init();
+		search.add(&workshop_item(9, "My addon", 1000));
+		search.set_installed([installed("/a.gma", "Old addon", None)].iter());
+		search.set_installed([installed("/b.gma", "Current addon", None)].iter());
+
+		let mut found = labels(&search, "addon");
+		found.sort();
+		assert_eq!(found, ["Current addon", "My addon"]);
+	}
+
+	#[test]
+	fn installed_addons_are_found_by_their_title_on_the_workshop() {
+		let search = Search::init();
+		search.set_workshop_titles([(PublishedFileId(1), "Renamed".to_string())].into_iter());
+		search.set_installed([installed("/a.gma", "Original", Some(1)), installed("/b_1.gma", "Copy", Some(1))].iter());
+
+		assert_eq!(labels(&search, "renamed"), ["Renamed", "Renamed"]);
+		assert_eq!(labels(&search, "original"), ["Renamed"]);
+	}
+
+	/// Titles are received while the user is typing. This used to change the strings that the search was reading.
+	#[test]
+	fn titles_can_change_during_a_search() {
+		let search = Search::init();
+		let addons: Vec<Addon> = (0..50).map(|id| installed(&format!("/{id}.gma"), "First title", Some(id))).collect();
+		search.set_installed(addons.iter());
+
+		std::thread::scope(|scope| {
+			scope.spawn(|| {
+				for i in 0..200 {
+					search.set_workshop_titles((0..50).map(|id| (PublishedFileId(id), format!("title {}", "x".repeat(i % 60)))));
+				}
+			});
+			for _ in 0..200 {
+				assert_eq!(labels(&search, "title").len(), MAX_RESULTS);
+			}
+		});
+	}
 }

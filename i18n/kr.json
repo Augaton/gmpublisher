@@ -267,5 +267,10 @@
 
 	"publish_icon": "새로운 아이콘을 업로드 (애드온은 업데이트 되지않습니다)",
 
-	"copy_path": "경로 복사"
+	"copy_path": "경로 복사",
+
+	"unpublished_changes": "게시되지 않은 변경 사항",
+	"unexpected_files": "완료되었지만 창작마당에서 허용되지 않는 형식의 파일이 {n}개 있습니다 (예: {file})",
+	"parent_folder": "상위 폴더",
+	"drop_files": "애드온 폴더를 놓으면 게시하고, GMA 파일을 놓으면 압축을 풉니다"
 }

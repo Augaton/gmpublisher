@@ -1,8 +1,16 @@
 <script>
+	import { onMount } from 'svelte';
+	import { clickable } from '../clickable';
+
 	export let click = null;
+
+	let item;
+	onMount(() => {
+		if (click) clickable(item); // otherwise it is inside a link
+	});
 </script>
 
-<main on:click={click}>
+<main on:click={click} bind:this={item}>
 	<slot name="icon"></slot>
 	<slot name="label"></slot>
 </main>

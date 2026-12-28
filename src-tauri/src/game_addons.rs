@@ -10,7 +10,7 @@ use std::{
 };
 
 use lazy_static::lazy_static;
-use parking_lot::{MappedRwLockReadGuard, RwLock, RwLockReadGuard};
+use parking_lot::{MappedRwLockReadGuard, Mutex, RwLock, RwLockReadGuard};
 use rayon::ThreadPool;
 use serde::ser::SerializeTuple;
 use steamworks::PublishedFileId;
@@ -46,6 +46,7 @@ pub struct GameAddons {
 	paths: RwLock<HashMap<PathBuf, Arc<Addon>>>,
 	pages: RwLock<Vec<Arc<Addon>>>,
 	external: RwLock<HashMap<PathBuf, Option<Arc<Addon>>>>,
+	refreshing: Mutex<()>,
 }
 
 impl GameAddons {
@@ -55,6 +56,7 @@ impl GameAddons {
 			paths: RwLock::new(HashMap::new()),
 			pages: RwLock::new(Vec::new()),
 			external: RwLock::new(HashMap::new()),
+			refreshing: Mutex::new(()),
 		}
 	}
 
@@ -89,6 +91,8 @@ impl GameAddons {
 	}
 
 	pub fn refresh(&self) {
+		// The last one to run uses the current settings
+		let refreshing = self.refreshing.lock();
 		self.discovered.store(Discovered::Discovering.into(), Ordering::Release);
 
 		let mut gmod = if let Some(gmod) = app_data!().gmod_dir() {
@@ -234,7 +238,7 @@ impl GameAddons {
 
 			*pages = pages_heap.into_sorted_vec();
 
-			search!().add_bulk(&pages);
+			search!().set_installed(pages.iter().map(|addon| &**addon));
 
 			println!("Discovered {} addons", paths.len());
 
@@ -242,6 +246,7 @@ impl GameAddons {
 		};
 
 		self.discovered.store(Discovered::Yes.into(), Ordering::Release);
+		drop(refreshing);
 
 		browse_installed_addons(1); // Download the first page first
 		steam!().fetch_workshop_items(ids); // Download the rest in the background too
@@ -327,7 +332,9 @@ pub fn browse_installed_addons(page: u32) -> InstalledAddonsPage {
 					.filter_map(|x| x.installed().id)
 					.collect(),
 			);
-			&read[start..(start + crate::steam::RESULTS_PER_PAGE).min(read.len())]
+			// There can be fewer addons than when the interface got the total
+			let end = (start + crate::steam::RESULTS_PER_PAGE).min(read.len());
+			&read[start.min(end)..end]
 		}),
 	)
 }
@@ -363,7 +370,8 @@ pub fn get_installed_addon(path: PathBuf) -> Option<Arc<Addon>> {
 
 #[tauri::command]
 pub fn downloader_extract_gmas(paths: Vec<PathBuf>) {
-	let destination = &app_data!().settings.read().extract_destination;
+	// Not a reference, which would lock the settings until the last file is extracted
+	let destination = app_data!().settings.read().extract_destination.clone();
 	for path in paths.into_iter() {
 		if path.is_file()
 			&& match path.extension() {
@@ -382,7 +390,7 @@ pub fn downloader_extract_gmas(paths: Vec<PathBuf>) {
 					)
 				);
 				transaction.data((turbonone!(), path.metadata().map(|metadata| metadata.len()).unwrap_or(0)));
-				ignore! { gma.extract(destination.clone(), &transaction, false, true) };
+				gma.extract(destination.clone(), &transaction, false).ok();
 			}
 		}
 	}

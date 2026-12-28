@@ -17,9 +17,9 @@ options=('!debug' '!strip')
 source=("${_realname}_linux64-${pkgver}.zip::${url}/releases/download/${pkgver}/${_realname}_linux64.zip"
         "LICENSE::${url}/raw/${pkgver}/LICENSE"
         "${_realname}.png::${url}/raw/${pkgver}/src-tauri/icons/128x128.png")
-sha256sums=('SKIP'
-            'SKIP'
-            'SKIP')
+sha256sums=('a8871f0ddc3f49b2060019a18d6d076134034bc8610cd3118009ad5f1cec21f5'
+            'd1bfc7a749950924bd5d27dee610ac8933f96badc14a774be796e986b9dcd3aa'
+            '5e9fb667ca5095013921970c58b53f984f4ba0836edf6b78876e03861b5f4265')
 
 package() {
   install -Dm755 "${srcdir}/${_realname}" "$pkgdir/usr/lib/${_realname}/${_realname}"

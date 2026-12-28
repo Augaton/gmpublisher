@@ -1,8 +1,8 @@
 <script>
+	import { clickable } from '../clickable';
 	import { _ } from 'svelte-i18n';
 	import Icon from './Icon.svelte';
 	import { invoke } from '@tauri-apps/api/core';
-	import { Transaction } from '../transactions';
 	import Loading from './Loading.svelte';
 	import { Steam } from '../steam';
 	import Dead from './Dead.svelte';
@@ -10,29 +10,15 @@
 	import PreparePublish from './PreparePublish.svelte';
 	import { writable } from 'svelte/store';
 
-	function getRandomInt(min, max) {
-		return Math.floor(Math.random() * (max - min + 1)) + min;
-	}
-
-	let prevSalt;
-	function getSalt() {
-		while (true) {
-			const salt = getRandomInt(0, 0xffffffff);
-			if (salt != prevSalt) {
-				prevSalt = salt;
-				return salt;
-			}
-		}
-	}
-
+	let lastSearch = 0;
 	let searchResults = [];
-	let hasMoreResults = false;
 	let isLoading = false;
 	let isSearching = false;
 	let searchInput;
 	function updateSearch() {
 		var query = this.value.trim();
 		if (query.length === 0) {
+			lastSearch++;
 			searchResults = [];
 			isLoading = false;
 			isSearching = false;
@@ -42,7 +28,13 @@
 				query = steamLink[1];
 			}
 
-			invoke('search', { salt: getSalt(), query });
+			// The answers can come in a different order, and the text may have been cleared
+			const search = ++lastSearch;
+			invoke('search', { query }).then(results => {
+				if (search !== lastSearch) return;
+				searchResults = results;
+				isLoading = false;
+			});
 			if (!isSearching) isLoading = true;
 			isSearching = true;
 		}
@@ -51,23 +43,11 @@
 	function clearSearch() {
 		searchInput.value = '';
 		searchInput.focus();
+		lastSearch++;
 		searchResults = [];
 		isLoading = false;
 		isSearching = false;
 	}
-
-	invoke('search_channel').then(transaction_id => {
-		const transaction = new Transaction(transaction_id);
-		transaction.listen(event => {
-			if (event.stream) {
-				const [salt, [results, hasMore]] = event.data;
-				if (salt !== prevSalt) return;
-				hasMoreResults = hasMore;
-				searchResults = results;
-				isLoading = false;
-			}
-		});
-	});
 
 	function openResult(result) {
 		switch(result.source) {
@@ -115,7 +95,7 @@
 	<div id="input-container">
 		<input type="text" id="search" placeholder={$_('search')} on:input={updateSearch} bind:this={searchInput}/>
 		{#if isSearching}
-			<span id="cancel-search" on:click={clearSearch}><Icon name="Cross" size="1rem"/></span>
+			<span id="cancel-search" use:clickable={$_('cancel')} on:click={clearSearch}><Icon name="Cross" size="1rem"/></span>
 		{:else}
 			<Icon name="Search" id="search-icon" size="1rem"/>
 		{/if}
@@ -125,7 +105,7 @@
 			<Loading size="1.5rem"/>
 		{:else if searchResults.length > 0}
 			{#each searchResults as result}
-				<div class="result" on:click={() => openResult(result[1])}>
+				<div class="result" use:clickable on:click={() => openResult(result[1])}>
 					{#if result[1].source === 'my_workshop'}
 						{#await Steam.getWorkshopAddon(result[1].association)}
 							<span class="image"><Loading/></span>
@@ -186,11 +166,6 @@
 					{/if}
 				</div>
 			{/each}
-			<!-- TODO
-			{#if hasMoreResults}
-				<div class="show-more">{$_('show_more')}</div>
-			{/if}
-			-->
 		{/if}
 	</div>
 </main>
@@ -277,14 +252,11 @@
 		padding: 1rem;
 		cursor: pointer;
 	}
-	main > #search-results .result, #search-results .show-more {
+	main > #search-results .result {
 		transition: background-color .1s;
 	}
-	main > #search-results .result:hover, #search-results .show-more:hover {
+	main > #search-results .result:hover {
 		background-color: rgb(0,0,0,.2);
-	}
-	main > #search-results.show-more .result:last-child {
-		padding-bottom: 0;
 	}
 	main > #search-results .result > .label {
 		flex: 1;
@@ -295,14 +267,6 @@
 	main > #search-results .result > .source {
 		margin-left: .5rem;
 		opacity: .5;
-	}
-
-	#search-results .show-more {
-		padding: 1.25rem;
-		text-align: center;
-		font-weight: bold;
-		font-size: 1em;
-		cursor: pointer;
 	}
 
 	#search-results.loading {

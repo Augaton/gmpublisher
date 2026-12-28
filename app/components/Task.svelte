@@ -1,9 +1,10 @@
 <script>
+	import { clickable } from '../clickable';
 	import Icon from './Icon.svelte';
 	import { tippyFollow } from '../tippy.js';
 	import { _ } from 'svelte-i18n';
 	import { translateError } from '../i18n';
-	import { taskHeight, tasks } from '../transactions.js';
+	import { describeUnexpectedFiles, taskHeight, tasks } from '../transactions.js';
 	import { onDestroy, onMount } from "svelte";
 	import Loading from './Loading.svelte';
 
@@ -43,7 +44,7 @@
 	function finish() {
 		if (finished || expired) return;
 		finished = true;
-		timeout = setTimeout(expire, 2500);
+		timeout = setTimeout(expire, transaction?.unexpectedFiles ? 10000 : 2500);
 	}
 
 	function cancel() {
@@ -100,6 +101,8 @@
 				{translateError(...error)}
 			{:else if cancelled}
 				{$_('cancelled')}
+			{:else if finished && transaction?.unexpectedFiles}
+				{describeUnexpectedFiles(transaction)}
 			{:else if finished && transaction}
 				{$_('done')}
 			{:else}
@@ -107,7 +110,7 @@
 			{/if}
 		</div>
 		{#if cancellable && !finished && !cancelled && !expired}
-			<div id="cancel" use:tippyFollow={$_('cancel')} on:click={cancel}><Icon name="Cross" id="cancel" stroke-width="3"/></div>
+			<div id="cancel" use:clickable={$_('cancel')} use:tippyFollow={$_('cancel')} on:click={cancel}><Icon name="Cross" id="cancel" stroke-width="3"/></div>
 		{/if}
 	</div>
 </div>

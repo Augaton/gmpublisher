@@ -29,6 +29,7 @@ use crate::webview_emit;
 pub mod downloads;
 pub mod publishing;
 pub mod subscriptions;
+pub mod unpublished;
 pub mod users;
 pub mod workshop;
 

@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { tippy } from '../tippy';
 	import { getLocaleFromNavigator, _ } from 'svelte-i18n';
 	import Icon from './Icon.svelte';
@@ -118,7 +119,7 @@
 	</form>
 </Modal>
 
-<span class="nav-icon" use:tippy={$_('settings.settings')} on:click={toggle}><Icon name="Gear" size="1.5rem" stroke-width="1.5" id="settings"/></span>
+<span class="nav-icon" use:clickable={$_('settings.settings')} use:tippy={$_('settings.settings')} on:click={toggle}><Icon name="Gear" size="1.5rem" stroke-width="1.5" id="settings"/></span>
 
 <style>
 	:global(#settings-sidebar) {

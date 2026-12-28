@@ -20,8 +20,7 @@
 				"minWidth": 800,
 				"minHeight": 600,
 				"resizable": true,
-				"fullscreen": false,
-				"dragDropEnabled": false
+				"fullscreen": false
 			}
 		],
 		"security": {
@@ -30,7 +29,7 @@
 				"script-src": "'self'",
 				"style-src": "'self' 'unsafe-inline'",
 				"img-src": "'self' data: https:",
-				"connect-src": "ipc: http://ipc.localhost ws://localhost:* https://api.github.com",
+				"connect-src": "ipc: http://ipc.localhost https://api.github.com",
 				"object-src": "'none'",
 				"base-uri": "'none'",
 				"form-action": "'none'"
@@ -55,6 +54,14 @@
 		"shortDescription": "Garrys Mod Workshop Publishing Utility",
 		"longDescription": "Garrys Mod Workshop Publishing Utility",
 		"linux": {
+			"appimage": {
+				"bundleMediaFramework": true,
+				"files": {
+					"/usr/bin/xdg-open": "appimage/xdg-open",
+					"/usr/share/gmpublisher/fonts.conf": "appimage/fonts.conf",
+					"/usr/lib/gmpublisher/libsteam_api.so": "lib/steam_api/redistributable_bin/linux64/libsteam_api.so"
+				}
+			},
 			"deb": {
 				"files": {
 					"/usr/lib/gmpublisher/libsteam_api.so": "lib/steam_api/redistributable_bin/linux64/libsteam_api.so"

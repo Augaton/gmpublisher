@@ -5,7 +5,7 @@ lazy_static! {
 	pub static ref GAME_ADDONS: crate::game_addons::GameAddons = crate::game_addons::GameAddons::init();
 	pub static ref ADDON_SIZE_ANALYZER: crate::addon_size_analyzer::AddonSizeAnalyzer = crate::addon_size_analyzer::AddonSizeAnalyzer::init();
 	pub static ref APP_DATA: crate::appdata::AppData = crate::appdata::AppData::init();
-	pub static ref WEBVIEW: crate::webview::WrappedWebview = crate::webview::WrappedWebview::pending();
+	pub static ref WEBVIEW: crate::webview::WrappedWebview = crate::webview::WrappedWebview::default();
 	pub static ref SEARCH: crate::search::Search = crate::search::Search::init();
 }
 
@@ -66,9 +66,6 @@ pub(super) fn init_globals() {
 
 	println!("Initializing AppData...");
 	lazy_static::initialize(&APP_DATA);
-
-	println!("Initializing Transactions...");
-	crate::transactions::init();
 
 	rayon::spawn(|| {
 		println!("Initializing Game Addons...");

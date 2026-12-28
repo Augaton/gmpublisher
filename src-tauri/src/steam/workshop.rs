@@ -170,26 +170,9 @@ impl Steam {
 			});
 		let items = wait_answer(&rx, ANSWER_TIMEOUT)?;
 
-		search!().reserve(items.len());
-		search!().dirty();
-		let search_installed_addons = search!().installed_addons.write();
+		search!().set_workshop_titles(items.iter().flatten().map(|item| (item.id, item.title.clone())));
 
 		for (item, id) in items.into_iter().zip(ids) {
-			if let Some(item) = &item {
-				if let Ok(pos) = search_installed_addons.binary_search_by(|x| match &x.source {
-					crate::search::SearchItemSource::InstalledAddons(_, id) => id.as_ref().unwrap().cmp(&item.id),
-					_ => unreachable!(),
-				}) {
-					let search_item = &search_installed_addons[pos];
-					if search_item.label() != item.title {
-						let terms = unsafe { &mut *search_item.terms.get() };
-						let label = unsafe { &mut *search_item.label.get() };
-						terms.push(std::mem::take(label));
-						*label = item.title.to_owned();
-					}
-				}
-			}
-
 			self.workshop_channel.data(Addon::from(item.unwrap_or_else(|| WorkshopItem::from(*id))));
 		}
 

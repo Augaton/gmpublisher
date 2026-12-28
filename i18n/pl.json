@@ -257,5 +257,10 @@
 
 	"publish_icon": "Opublikuj nową ikonę (Ta czynność NIE aktualizuje dodatku)",
 
-	"copy_path": "Kopiuj ścieżkę"
+	"copy_path": "Kopiuj ścieżkę",
+
+	"unpublished_changes": "Nieopublikowane zmiany",
+	"unexpected_files": "Gotowe, ale liczba plików typu niedozwolonego w Warsztacie: {n}, np. {file}",
+	"parent_folder": "Folder nadrzędny",
+	"drop_files": "Upuść folder dodatku, aby go opublikować, lub pliki GMA, aby je wypakować"
 }

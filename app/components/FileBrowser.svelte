@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { getFileTypeInfo } from '../steam.js';
 	import { _ } from 'svelte-i18n';
 	import filesize from 'filesize';
@@ -6,50 +7,51 @@
 	import Icon from './Icon.svelte';
 	import { afterUpdate, onDestroy } from 'svelte';
 	import Dead from './Dead.svelte';
+	import Loading from './Loading.svelte';
 	import * as dialog from '@tauri-apps/plugin-dialog';
 
 	export let browsePath;
 	export let entriesList = null;
+	export let loading = false;
 	export let openEntry;
 	export let open;
 	export let size;
 	export let background = false;
 	export let fileSelect = null;
 
+	function createDir(path, parent) {
+		const dirs = Object.create(null);
+		if (parent) dirs['../'] = parent;
+		// The count and the size include the subfolders
+		return { dirs, files: [], path, count: 0, size: 0 };
+	}
+
 	let browsing;
 	let total_files = 0;
-	let entries = {
-		dirs: Object.create(null),
-		files: [],
-		path: '',
-	};
+	let entries = createDir('');
 
 	function initBrowser(list) {
 		browsing = undefined;
 		total_files = 0;
-		entries = {
-			dirs: Object.create(null),
-			files: [],
-			path: '',
-		};
+		entries = createDir('');
 
 		for (let i = 0; i < list.length; i++) {
 			const entry = list[i];
 			const components = entry.path.split('/');
 			let path = entries;
 			let path_str = '';
+			path.count++;
+			path.size += entry.size;
 			for (let k = 0; k < components.length-1; k++) {
 				const component = components[k];
 				path_str += (k > 0 ? '/' : '') + component;
 
 				if (!(component in path.dirs))
-					path.dirs[component] = {
-						dirs: Object.assign(Object.create(null), { '../': path }),
-						files: [],
-						path: path_str
-					};
+					path.dirs[component] = createDir(path_str, path);
 
 				path = path.dirs[component];
+				path.count++;
+				path.size += entry.size;
 			}
 
 			const name = components[components.length-1];
@@ -129,6 +131,10 @@
 		}
 	}
 
+	function countItems(n) {
+		return n === 1 ? $_('items_one') : $_('items_num', { values: { n } });
+	}
+
 	function countDirs(dirs) {
 		let count = 0;
 		for (let dir in dirs) {
@@ -146,7 +152,7 @@
 <main id="file-browser">
 	<div id="nav">
 		{#if browsePath}
-			<div id="up" class="control" on:click={goUp}><Icon name="ChevronUp" size="1rem"/></div>
+			<div id="up" class="control" use:clickable={$_('parent_folder')} on:click={goUp}><Icon name="ChevronUp" size="1rem"/></div>
 			<div id="path" class="select hide-scroll" bind:this={pathContainer}>
 				{#if browsing}
 					{browsePath.replace(/\\/g, '/')}{browsing.path.length > 0 ? '/' : ''}{browsing.path}
@@ -154,8 +160,8 @@
 					{browsePath.replace(/\\/g, '/')}
 				{/if}
 			</div>
-			<div id="copy" class="control" on:click={copy} use:tippyFollow={$_('copy_path')}><Icon name="Copy" size="1rem"/></div>
-			<div id="open" class="control" on:click={open} use:tippyFollow={$_('open_addon_location')}><Icon name="Folder" size="1rem"/></div>
+			<div id="copy" class="control" use:clickable={$_('copy_path')} on:click={copy} use:tippyFollow={$_('copy_path')}><Icon name="Copy" size="1rem"/></div>
+			<div id="open" class="control" use:clickable={$_('open_addon_location')} on:click={open} use:tippyFollow={$_('open_addon_location')}><Icon name="Folder" size="1rem"/></div>
 		{:else}
 			<div id="path" class="select hide-scroll" bind:this={pathContainer}>
 				<div style="text-align:center">{$_('file_browser')}</div>
@@ -165,12 +171,14 @@
 
 	<div id="entries" class="hide-scroll" class:background={background}>
 		{#if !browsePath && fileSelect}
-			<div id="file-select" on:click={selectFile}>
+			<div id="file-select" use:clickable on:click={selectFile}>
 				<div>
 					<Icon name="FolderAdd" size="4rem" stroke-width="1"/>
 					<div>{$_('file_browser_select')}</div>
 				</div>
 			</div>
+		{:else if loading}
+			<div id="no-files"><Loading size="2rem"/></div>
 		{:else if total_files === 0}
 			<div id="no-files">
 				<div>
@@ -183,20 +191,22 @@
 				<tbody>
 					{#each Object.entries(browsing.dirs) as [dir, entries]}
 						{#if dir !== "../"}
-							<tr on:click={browseDirectory} data-path={dir}>
+							<tr use:clickable on:click={browseDirectory} data-path={dir}>
 								<td><img use:tippyFollow={$_('file_types.folder')} src="/img/silkicons/folder.png" alt=""/></td>
-								<td colspan="3">
+								<td>
 									{#if entries.shortcut}
 										<span class="shortcut">{entries.shortcut}/</span><span>{entries.shortcut_dest}</span>
 									{:else}
 										<span>{dir}</span>
 									{/if}
 								</td>
+								<td class="count"><span>{countItems(entries.count)}</span></td>
+								<td><span>{filesize(entries.size)}</span></td>
 							</tr>
 						{/if}
 					{/each}
 					{#each browsing.files as entry}
-						<tr on:click={() => openEntry(entry.path)}>
+						<tr use:clickable on:click={() => openEntry(entry.path)}>
 							<td><img class="icon" use:tippyFollow={entry.typeTip} src="/img/silkicons/{entry.icon}" alt=""/></td>
 							<td><span>{entry.name}</span></td>
 							<td><span>{entry.typeTip}</span></td>
@@ -209,7 +219,7 @@
 	</div>
 
 	<div id="ribbon">
-		{total_files === 1 ? $_('items_one') : $_('items_num', { values: { n: total_files } })}&nbsp;&nbsp;∣&nbsp;&nbsp;{$_('items_shown', { values: { n: browsing.files.length + countDirs(browsing.dirs) } })}&nbsp;&nbsp;∣&nbsp;&nbsp;{filesize(size ?? 0)}
+		{countItems(browsing.count)}&nbsp;&nbsp;∣&nbsp;&nbsp;{$_('items_shown', { values: { n: browsing.files.length + countDirs(browsing.dirs) } })}&nbsp;&nbsp;∣&nbsp;&nbsp;{filesize(browsing === entries && size ? size : browsing.size)}
 	</div>
 </main>
 
@@ -238,6 +248,9 @@
 	}
 	#entries > table td:nth-child(1), #entries > table td:nth-child(4) {
 		width: 1px;
+		white-space: nowrap;
+	}
+	#entries > table td.count {
 		white-space: nowrap;
 	}
 	#entries > table td:nth-child(2) {

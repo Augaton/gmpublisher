@@ -267,5 +267,10 @@
 
 	"publish_icon": "Publicar nuevo icono (No actualizará el addon)",
 
-	"copy_path": "Copiar ruta"
+	"copy_path": "Copiar ruta",
+
+	"unpublished_changes": "Cambios sin publicar",
+	"unexpected_files": "Listo, pero {n} archivos son de un tipo que el Workshop no permite, como {file}",
+	"parent_folder": "Carpeta superior",
+	"drop_files": "Suelta una carpeta de addon para publicarla, o archivos GMA para extraerlos"
 }

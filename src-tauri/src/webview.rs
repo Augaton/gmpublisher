@@ -1,41 +1,18 @@
-use std::{cell::RefCell, mem::MaybeUninit, sync::atomic::AtomicBool};
+use std::sync::{
+	atomic::{AtomicBool, Ordering},
+	OnceLock,
+};
 
-use crossbeam::channel::Sender;
 use serde::Serialize;
 use tauri::{Emitter, WebviewWindow, Wry};
 
 use crate::{GMAFile, WorkshopItem};
 
-pub struct WrappedWebview {
-	pub window: RefCell<MaybeUninit<WebviewWindow<Wry>>>,
-	pending: AtomicBool,
-	tx: Sender<WebviewWindow<Wry>>,
-}
-unsafe impl Send for WrappedWebview {}
-unsafe impl Sync for WrappedWebview {}
+#[derive(Default)]
+pub struct WrappedWebview(OnceLock<WebviewWindow<Wry>>);
 impl WrappedWebview {
-	pub fn pending() -> Self {
-		Self {
-			window: RefCell::new(MaybeUninit::uninit()),
-			tx: WrappedWebview::channel(),
-			pending: AtomicBool::new(true),
-		}
-	}
-
-	fn channel() -> Sender<WebviewWindow<Wry>> {
-		let (tx, rx) = crossbeam::channel::bounded(1);
-
-		std::thread::spawn(move || {
-			let window = rx.recv().unwrap();
-			unsafe { webview!().window.borrow_mut().as_mut_ptr().write(window) };
-			webview!().pending.store(false, std::sync::atomic::Ordering::Release);
-		});
-
-		tx
-	}
-
 	pub fn init(&self, window: WebviewWindow<Wry>) {
-		self.tx.send(window).unwrap();
+		self.0.set(window).expect("There is a single window");
 	}
 
 	pub fn emit<D: Serialize + Clone + Send + 'static>(&self, event: &'static str, payload: Option<D>) {
@@ -47,11 +24,9 @@ impl WrappedWebview {
 		ignore! { self.window().emit(event, &payload) };
 	}
 
+	/// Waits for the window if it doesn't exist yet
 	pub fn window(&self) -> &WebviewWindow<Wry> {
-		while self.pending.load(std::sync::atomic::Ordering::Relaxed) {
-			sleep_ms!(50);
-		}
-		unsafe { &*self.window.borrow().as_ptr() }
+		self.0.wait()
 	}
 }
 
@@ -184,10 +159,10 @@ pub fn warn(message: String) {
 	println!("[WebView] [WARN] {}", message);
 }
 
-static mut RELOADED: AtomicBool = AtomicBool::new(false);
+static RELOADED: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub fn reloaded() {
-	if unsafe { RELOADED.fetch_or(true, std::sync::atomic::Ordering::SeqCst) } {
+	if RELOADED.swap(true, Ordering::SeqCst) {
 		crate::commands::free_caches();
 	}
 }

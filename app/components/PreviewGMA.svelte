@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import { Steam } from '../steam.js';
 	import { _ } from 'svelte-i18n';
 	import filesize from 'filesize';
@@ -8,7 +9,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import Timestamp from './Timestamp.svelte';
 	import { onDestroy } from 'svelte';
-	import { Transaction } from '../transactions.js';
+	import { taskError, Transaction } from '../transactions.js';
 	import Loading from './Loading.svelte';
 	import Modal from './Modal.svelte';
 	import Addon from './Addon.svelte';
@@ -59,12 +60,24 @@
 	}
 
 	let addon = new Promise(() => {});
+	let loadingEntries = false;
+	let lastUpdate = 0;
 	async function updateEntries(workshop, gma) {
+		const update = ++lastUpdate;
 		gmaPath = gma?.path ?? workshop?.localFile ?? null;
-		if (gmaPath) {
-			$entriesList = Object.values(await invoke('preview_gma', { path: gmaPath }));
-		}
 		gmaSize = gma?.size ?? workshop?.size ?? 0;
+
+		let entries = [];
+		if (gmaPath) {
+			loadingEntries = true;
+			entries = await invoke('preview_gma', { path: gmaPath }).catch(error => {
+				taskError(error);
+				return [];
+			});
+			if (update !== lastUpdate) return; // another addon was opened in the meantime
+		}
+		$entriesList = entries;
+		loadingEntries = false;
 	}
 	function updatePromises(promises) {
 		const [workshop, gma] = promises;
@@ -72,14 +85,15 @@
 		let workshopData = null;
 		let gmaData = null;
 
-		workshop.then(data => {
+		// Either can be missing
+		workshop?.then(data => {
 			workshopData = data;
 			addon = Promise.resolve([workshopData, gmaData]);
 			updateEntries(workshopData, gmaData);
 			return data;
 		});
 
-		gma.then(data => {
+		gma?.then(data => {
 			gmaData = data;
 			addon = Promise.resolve([workshopData, gmaData]);
 			updateEntries(workshopData, gmaData);
@@ -109,7 +123,7 @@
 		{:else}
 			<div id="content">
 				<div id="sidebar">
-					<div class="extract-btn" on:click={chooseDestination}>{$_('extract')}</div>
+					<div class="extract-btn" use:clickable on:click={chooseDestination}>{$_('extract')}</div>
 					<div id="addon" class="hide-scroll">
 						<div><Addon previewing={true} workshopData={$promises[0]} installedData={$promises[1]} fallbackName={gma ? (gma.name ?? gma.extracted_name) : null}/></div>
 						{#if workshop}
@@ -219,7 +233,7 @@
 				</div>
 
 				{#if gma || workshop.localFile}
-					<FileBrowser browsePath={gmaPath} {entriesList} {open} openEntry={extractEntry} size={gmaSize}/>
+					<FileBrowser browsePath={gmaPath} loading={loadingEntries} {entriesList} {open} openEntry={extractEntry} size={gmaSize}/>
 				{:else}
 					<Dead size="2rem"/>
 				{/if}

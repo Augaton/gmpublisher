@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from "../clickable";
 	import { playSound, stopSound } from "../sounds";
 
 	export let id;
@@ -32,8 +33,8 @@
 </script>
 
 <span class="switch-container">
-	<label for={id}><slot></slot></label>
-	<div class="switch" on:click={toggle} class:checked={checked}>
+	<label for={id} id="{id}-label"><slot></slot></label>
+	<div class="switch" use:clickable role="switch" aria-checked={checked} aria-labelledby="{id}-label" on:click={toggle} class:checked={checked}>
 		<input type="checkbox" id={id} name={id} checked={value ? true : null} bind:this={checkbox}/>
 		<div class="circle"></div>
 	</div>

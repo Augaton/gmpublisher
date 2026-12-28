@@ -1,4 +1,5 @@
 <script>
+	import { clickable } from '../clickable';
 	import Icon from './Icon.svelte';
 	import Dead from "./Dead.svelte";
 	import { _ } from 'svelte-i18n';
@@ -6,6 +7,7 @@
 	import filesize from 'filesize';
 	import { tippyFollow } from '../tippy';
 	import { translateError } from '../i18n';
+	import { describeUnexpectedFiles } from '../transactions';
 	import { JOB_TYPE_EXTRACT } from '../pages/Downloader.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 
@@ -38,7 +40,7 @@
 
 <tr>
 	<td class="controls">
-		<span on:click={cancelJob}><Icon name="Cross" size="1rem"/></span>
+		<span use:clickable={$_('cancel')} on:click={cancelJob}><Icon name="Cross" size="1rem"/></span>
 		<a target="_blank" href="https://steamcommunity.com/sharedfiles/filedetails/?id={job.ws_id}"><Icon name="LinkChain" size="1rem"/></a>
 	</td>
 	<td class="details">
@@ -69,6 +71,9 @@
 		{:else}
 			{job.fileName ?? '¯\\_(ツ)_/¯'}
 		{/if}
+		{#if job.transaction.unexpectedFiles}
+			<span class="unexpected" use:tippyFollow={[describeUnexpectedFiles(job.transaction), ...job.transaction.unexpectedFiles.slice(0, 10)].join('\n')}><Icon name="TriangleAlert" size="1rem"/></span>
+		{/if}
 	</td>
 	<td class="speed">
 		{#if !job.transaction.finished && !job.transaction.error && job.transaction.progress > 0 && job.transaction.progress < 100 && !!job.size && job.transaction.status !== 'decompressing'}
@@ -82,7 +87,7 @@
 		{/if}
 	</td>
 	{#if job.type === JOB_TYPE_EXTRACT && job.transaction.finished}
-		<td class="progress finished" on:click={() => invoke('open', { path: job.path })}>
+		<td class="progress finished" use:clickable on:click={() => invoke('open', { path: job.path })}>
 			<div class="progress" style="width: calc(100% - .6rem)"></div>
 			<div class="pct">{$_('open').toLocaleUpperCase()}</div>
 		</td>
@@ -106,6 +111,11 @@
 </tr>
 
 <style>
+	.unexpected {
+		margin-left: .4rem;
+		vertical-align: middle;
+		color: #ffc857;
+	}
 	tr {
 		font-size: .9em;
 		text-align: left;

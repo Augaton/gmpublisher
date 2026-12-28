@@ -86,7 +86,7 @@ impl From<std::io::Error> for PublishError {
 	}
 }
 
-use super::{wait_answer, Steam, ANSWER_TIMEOUT};
+use super::{unpublished, wait_answer, Steam, ANSWER_TIMEOUT};
 
 /// Steam can say that it isn't handling an upload just before it starts or finishes it.
 /// After this long, it has lost it, for example because it was closed.
@@ -609,6 +609,7 @@ impl Publication {
 			membuffer: None,
 		};
 		gma.create(&self.content_path, transaction.clone())?;
+		let contents = unpublished::gma_contents_checksum(&gma.path)?;
 
 		let path = ContentPath::new(content_dir)?;
 
@@ -630,6 +631,7 @@ impl Publication {
 				},
 				transaction,
 			)?;
+			unpublished::published(id, contents);
 			return Ok((id, legal_agreement));
 		}
 
@@ -645,7 +647,10 @@ impl Publication {
 			transaction,
 		);
 		match (id, result) {
-			(Some(id), Ok(legal_agreement)) => Ok((id, legal_agreement)),
+			(Some(id), Ok(legal_agreement)) => {
+				unpublished::published(id, contents);
+				Ok((id, legal_agreement))
+			}
 			(id, result) => {
 				let error = result.err().unwrap_or(PublishError::SteamError(SteamError::Generic));
 				// After a timeout the upload may still have succeeded, so the item isn't deleted
@@ -688,9 +693,8 @@ where
 
 		match publication(&transaction) {
 			Ok(()) => transaction.finished(turbonone!()),
-			// Unless it was cancelled, or packing has already reported the error
-			Err(error) if !transaction.aborted() => transaction.error(error.to_string(), turbonone!()),
-			Err(_) => {}
+			// Does nothing if it was cancelled, or if packing has already reported the error
+			Err(error) => transaction.error(error.to_string(), turbonone!()),
 		}
 	});
 
@@ -776,32 +780,20 @@ pub fn publish(
 }
 
 #[tauri::command]
-pub fn verify_icon(path: PathBuf) -> Result<(String, bool), Transaction> {
-	WorkshopIcon::new(&path, false)
-		.and_then(|icon| {
-			let (prefix, can_upscale) = match icon {
-				WorkshopIcon::Custom { format, width, height, .. } => (
-					format!(
-						"data:image/{};base64,",
-						match format {
-							ImageFormat::Png => "png",
-							ImageFormat::Jpeg => "jpeg",
-							ImageFormat::Gif => "gif",
-							_ => unreachable!(),
-						}
-					),
-					WorkshopIcon::can_upscale(width, height, format),
-				),
-				_ => unreachable!(),
-			};
-			let base64 = base64::encode(std::fs::read(path)?);
-			Ok((prefix + &base64, can_upscale))
-		})
-		.map_err(|error| {
-			let transaction = transaction!();
-			transaction.error(error.to_string(), turbonone!());
-			transaction
-		})
+pub fn verify_icon(path: PathBuf) -> Result<(String, bool), PublishError> {
+	let WorkshopIcon::Custom { format, width, height, .. } = WorkshopIcon::new(&path, false)? else {
+		unreachable!()
+	};
+	let mime = match format {
+		ImageFormat::Png => "png",
+		ImageFormat::Gif => "gif",
+		_ => "jpeg",
+	};
+	let base64 = base64::encode(std::fs::read(path)?);
+	Ok((
+		format!("data:image/{mime};base64,{base64}"),
+		WorkshopIcon::can_upscale(width, height, format),
+	))
 }
 
 #[cfg(test)]

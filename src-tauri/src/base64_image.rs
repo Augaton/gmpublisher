@@ -1,3 +1,4 @@
+use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
 use serde::{Serialize, Serializer};
 use std::fmt;
 
@@ -20,8 +21,8 @@ impl Serialize for Base64Image {
 		S: Serializer,
 	{
 		let mut png_buf = Vec::new();
-		let encoder = image::png::PngEncoder::new(std::io::Write::by_ref(&mut png_buf));
-		if encoder.encode(&self.img, self.width, self.height, image::ColorType::Rgba8).is_ok() {
+		let encoder = PngEncoder::new(&mut png_buf);
+		if encoder.write_image(&self.img, self.width, self.height, ExtendedColorType::Rgba8).is_ok() {
 			serializer.serialize_some(&base64::encode(png_buf))
 		} else {
 			serializer.serialize_none()

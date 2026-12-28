@@ -1,4 +1,6 @@
 <script>
+	import { tick } from 'svelte';
+
 	export let id = null;
 	export let active = false;
 	export let cancel = null;
@@ -11,23 +13,32 @@
 	}
 
 	function keydown(e) {
-		if (active && document.activeElement === this && (e.keyCode === 27 || e.key === 'Escape')) {
+		if (active && cancel && e.key === 'Escape') {
+			e.stopPropagation(); // a modal can be inside another one
 			cancel();
 		}
 	}
 
-	$: {
-		if (modal) {
-			if (active) {
-				modal.focus();
-			} else {
-				modal.blur();
-			}
+	// The page behind can't be seen, so Tab must not reach it
+	function keepFocus(e) {
+		if (active && e.relatedTarget && !modal.contains(e.relatedTarget)) modal.focus();
+	}
+
+	let previousFocus;
+	async function updateFocus(active) {
+		if (active) {
+			previousFocus = document.activeElement;
+			await tick(); // it can't be focused while it is inert
+			modal.focus();
+		} else if (previousFocus) {
+			previousFocus.focus();
+			previousFocus = null;
 		}
 	}
+	$: if (modal) updateFocus(active);
 </script>
 
-<modal id={id} on:click={doCancel} bind:this={modal} class:active={active} on:keydown={keydown} tabindex="0">
+<modal id={id} on:click={doCancel} bind:this={modal} class:active={active} inert={!active} on:keydown={keydown} on:focusout={keepFocus} role="dialog" aria-modal="true" tabindex="-1">
 	<div class="hide-scroll" style={padding ? ('padding:' + padding) : null}>
 		<slot></slot>
 	</div>
@@ -48,6 +59,7 @@
 		top: 0;
 		left: 0;
 		z-index: 999;
+		outline: none;
 	}
 	modal.active {
 		pointer-events: all;
