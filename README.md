@@ -65,7 +65,7 @@ Compared with 3.0.0, the original version this fork started from:
 
 These are median times on a laptop with 2 cores (Intel Core i7-7500U) and an NVMe drive, on Fedora 43. The files to pack or extract weren't in the disk cache. The app was opened without Steam, on a virtual screen in Ubuntu 24.04, and 3.0.0 without the WebKitGTK of its ZIP, which prevents it from starting there. Windows and macOS weren't measured.
 
-Decompression is slower since 3.2.1 because the app now includes its own copy of liblzma, which is older than the one of Fedora.
+Decompression is slower in 3.2.1 and 3.2.2 because they include their own copy of liblzma, which is older than the one of Fedora. Later versions use the one of the system on Linux, except the AppImage.
 
 ## Installation
 
