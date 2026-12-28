@@ -173,8 +173,10 @@
 		width: 1rem;
 	}
 	.task #content {
-		padding: 1rem;
+		min-height: 49px;
+		padding: 0 1rem;
 		flex: 1;
+		min-width: 0; /* or a long label pushes the status out of the task */
 		display: flex;
 		justify-content: center;
 		align-items: center;
